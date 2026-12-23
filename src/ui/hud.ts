@@ -4,7 +4,7 @@
 // where a HUD element claims them.
 
 import * as THREE from 'three';
-import { SPECIES, type Simulation, type Colony } from '../sim/sim';
+import { SPECIES, type Simulation, type Colony, type Agent } from '../sim/sim';
 import type { RenderAgent } from '../scene/ants';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
@@ -40,7 +40,7 @@ function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
 }
 
 export class Hud {
-  selected: Set<RenderAgent> = new Set();
+  selected: Set<Agent> = new Set();
   private sim: Simulation;
   private hooks: HudHooks;
   private camera: THREE.Camera;
@@ -369,9 +369,17 @@ export class Hud {
     }
 
     const sel = this.selected.size;
+    let w = 0;
+    let s = 0;
+    let carrying = 0;
+    for (const a of this.selected) {
+      if (a.soldier) s++;
+      else w++;
+      if (a.carrying) carrying++;
+    }
     this.selEl.textContent =
       sel > 0
-        ? `${sel} ants selected — ${[...this.selected].filter((a) => a.carrying).length} carrying`
+        ? `${sel} selected (${w} workers, ${s} soldiers, ${carrying} carrying)`
         : 'Drag on the shelf to select ants.';
 
     this.drawSeat(sim, c);

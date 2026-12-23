@@ -62,7 +62,8 @@ export type AgentState =
   | 'fight'
   | 'siege'
   | 'return'
-  | 'flee';
+  | 'flee'
+  | 'goto';
 
 export interface Agent {
   colony: number;
@@ -841,6 +842,41 @@ export class Simulation {
           }
           break;
         }
+        case 'goto': {
+          // Player move order for workers.
+          this.walkTo(a, a.tx, a.tz, dt);
+          if (Math.hypot(a.tx - a.x, a.tz - a.z) < 0.03) {
+            a.state = 'idle';
+            a.timer = 0.3;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  /** Player gather/move order for workers: a click near a food node harvests
+   *  it; anywhere else is a move order. Bypasses the forage appetite gate. */
+  commandWorkers(c: Colony, workers: Agent[], x: number, z: number): void {
+    let node: FoodNode | null = null;
+    let bd = 0.07;
+    for (const n of this.nodes) {
+      if (!n.alive || n.stock <= 0) continue;
+      const d = Math.hypot(n.x - x, n.z - z);
+      if (d < bd) {
+        bd = d;
+        node = n;
+      }
+    }
+    for (const a of workers) {
+      if (a.carrying) continue; // let them finish the load in hand
+      if (node !== null) {
+        a.node = node;
+        a.state = 'out';
+      } else {
+        a.tx = x;
+        a.tz = z;
+        a.state = 'goto';
       }
     }
   }

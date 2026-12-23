@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
-import { Simulation, type Colony } from './sim/sim';
+import { Simulation, type Colony, type Agent } from './sim/sim';
 import { SPECIES } from './sim/sim';
 import { Audio } from './audio';
 import { Hud } from './ui/hud';
@@ -107,20 +107,27 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
   onCommand: (x, z) => {
     const c = playerColony();
     if (c === undefined || !c.alive) return;
-    let anySoldier = false;
+    const workers: Agent[] = [];
+    const soldiers: Agent[] = [];
     for (const a of hud.selected) {
-      if (a.soldier && a.colony === c.id) anySoldier = true;
+      if (a.colony !== c.id) continue;
+      if (a.soldier) soldiers.push(a);
+      else workers.push(a);
     }
-    if (!anySoldier) return;
-    let target = -1;
-    for (const j of sim.colonies) {
-      if (j.id === c.id || !j.alive) continue;
-      if (Math.hypot(j.jar.mouth.x - x, j.jar.mouth.z - z) < 0.1) {
-        target = j.id;
-        break;
+    if (workers.length > 0) sim.commandWorkers(c, workers, x, z);
+    if (soldiers.length > 0) {
+      let target = -1;
+      for (const j of sim.colonies) {
+        if (j.id === c.id || !j.alive) continue;
+        if (Math.hypot(j.jar.mouth.x - x, j.jar.mouth.z - z) < 0.1) {
+          target = j.id;
+          break;
+        }
       }
+      sim.orderAttack(c, target, x, z);
     }
-    sim.orderAttack(c, target, x, z);
+    const n = workers.length + soldiers.length;
+    if (n > 0) sim.emitEvent(c, `${n} ants obeyed.`, 'info');
   },
   onRetreat: () => {
     const c = playerColony();
@@ -289,6 +296,13 @@ window.addEventListener('resize', () => {
   reader,
   save: () => saveGame(sim),
   audio,
+  project: (x: number, z: number) => {
+    const v = new THREE.Vector3(x, 0, z).project(camera);
+    return {
+      x: (v.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+    };
+  },
 };
 
 // ---------------------------------------------------------------- mobile warning
