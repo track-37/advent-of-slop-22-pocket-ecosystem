@@ -6,6 +6,7 @@ import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
 import { Simulation, type Colony } from './sim/sim';
 import { SPECIES } from './sim/sim';
+import { Audio } from './audio';
 import { Hud } from './ui/hud';
 import { DiplomaticPanel } from './ui/diplomacy';
 import { TechPanel } from './ui/tech';
@@ -132,7 +133,27 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
     markRead(id);
   },
   onOpenHelp: () => help.toggle(),
+  onToggleMute: () => audio.toggleMute(),
 }, scraps);
+
+// Audio starts on the first gesture (autoplay policy), then follows the sim.
+const audio = new Audio();
+let audioStarted = false;
+const startAudio = () => {
+  if (audioStarted) return;
+  audioStarted = true;
+  audio.start(sim);
+};
+window.addEventListener('pointerdown', startAudio, { once: true });
+window.addEventListener('keydown', startAudio, { once: true });
+document.addEventListener(
+  'click',
+  (e) => {
+    const t = e.target;
+    if (t instanceof HTMLElement && t.tagName === 'BUTTON') audio.click();
+  },
+  true,
+);
 
 // Continue a saved shelf, or start fresh from the colony picker.
 if (hasSave()) {
@@ -162,6 +183,7 @@ let simTime = 0;
 let shadowsBaked = false;
 let saveAcc = 0;
 let gameOver = false;
+let seenEvents = 0;
 
 const watermark = document.createElement('div');
 watermark.className = 'watermark';
@@ -221,6 +243,14 @@ function frame(): void {
     }
     swarm.sync(sim.agents(), simTime, hud.selected);
     hud.update(sim, dt);
+    audio.update(sim);
+    while (seenEvents < sim.events.length) {
+      const ev = sim.events[seenEvents];
+      seenEvents++;
+      if (ev === undefined) continue;
+      if (ev.kind === 'bad' && /marches|breaks|coalition|caught|falls/.test(ev.text)) audio.stinger();
+      else if (ev.kind === 'good' && /complete|Peace|pact|tribute|rules/.test(ev.text)) audio.chime();
+    }
     world.updateDust(simTime);
     controls.update();
     renderer.render(scene, camera);
@@ -258,6 +288,7 @@ window.addEventListener('resize', () => {
   techPanel,
   reader,
   save: () => saveGame(sim),
+  audio,
 };
 
 // ---------------------------------------------------------------- mobile warning

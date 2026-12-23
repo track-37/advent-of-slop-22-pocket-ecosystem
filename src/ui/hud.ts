@@ -29,6 +29,7 @@ export interface HudHooks {
   onOpenTech: () => void;
   onScrap: (id: string) => void;
   onOpenHelp: () => void;
+  onToggleMute: () => boolean;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -65,6 +66,7 @@ export class Hud {
   private alertsEl: HTMLElement;
   private selbox: HTMLElement;
   private autosaveEl: HTMLElement;
+  private muteBtn: HTMLElement;
   private seat: HTMLCanvasElement;
   private seenEvents = 0;
   private acc = 0;
@@ -124,6 +126,11 @@ export class Hud {
     pauseBtn.addEventListener('click', () => this.setPaused(!this.paused));
     this.pauseBtn = pauseBtn;
     this.autosaveEl = el('div', 'autosave', top);
+    this.muteBtn = el('button', 'speed', top);
+    this.muteBtn.textContent = '🔊';
+    this.muteBtn.addEventListener('click', () => {
+      this.muteBtn.textContent = this.hooks.onToggleMute() ? '🔇' : '🔊';
+    });
     for (const s of SPEEDS) {
       const b = el('button', 'speed', speeds);
       b.textContent = `${s}×`;
