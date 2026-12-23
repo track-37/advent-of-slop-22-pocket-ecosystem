@@ -632,7 +632,186 @@ body {
   z-index: 5;
 }
 
-/* ------------------------------------------------- tech (brood tree) panel */
+/* ------------------------------------------------- story / save / endgame */
+
+.scrap-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 6, 4, 0.55);
+  cursor: pointer;
+}
+
+.scrap-card {
+  max-width: 420px;
+  padding: 22px 26px;
+  background: #e4dcc6;
+  color: #2a2318;
+  border-radius: 3px;
+  box-shadow: 0 10px 40px #000000cc;
+  transform: rotate(-1.2deg);
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+.scrap-card h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+
+.scrap-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.autosave {
+  margin-left: 12px;
+  font-size: 11px;
+  color: #9ac080;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+.autosave.show {
+  opacity: 1;
+}
+
+.watermark {
+  position: fixed;
+  left: 50%;
+  bottom: 170px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 5px;
+  background: #17131099;
+  color: #c8bda6;
+  font-size: 12px;
+  font-family: Georgia, serif;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.endgame {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 6, 4, 0.85);
+}
+
+.endgame-box {
+  max-width: 460px;
+  padding: 28px 32px;
+  text-align: center;
+  border: 1px solid #4a3f2c;
+  border-radius: 10px;
+  background: #171310;
+  color: #e8ddc8;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+.endgame-box h2 {
+  margin: 0 0 10px;
+  font-size: 22px;
+}
+
+.endgame-box p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: #b8ad96;
+}
+
+.endgame-box button {
+  padding: 8px 20px;
+  border: 1px solid #6a5836;
+  border-radius: 6px;
+  background: #2a2318;
+  color: #ffe9b8;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------- help + tour */
+
+.help-panel {
+  width: 620px;
+  height: auto;
+  max-height: 82vh;
+  display: block;
+}
+
+.help-body {
+  margin-top: 10px;
+  overflow-y: auto;
+  max-height: 60vh;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #c8bda6;
+}
+
+.help-body h3 {
+  margin: 12px 0 2px;
+  font-size: 13px;
+  color: #ffe9b8;
+}
+
+.help-row {
+  display: flex;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.help-row strong {
+  min-width: 150px;
+  color: #e8ddc8;
+  font-weight: normal;
+}
+
+.tour-spot {
+  position: fixed;
+  border: 2px solid #ffe9b8;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2000px rgba(8, 6, 4, 0.55);
+  pointer-events: none;
+  z-index: 60;
+}
+
+.tour-card {
+  position: fixed;
+  width: 320px;
+  padding: 12px 14px;
+  border: 1px solid #6a5836;
+  border-radius: 8px;
+  background: #171310f2;
+  color: #e8ddc8;
+  font-family: Georgia, serif;
+  z-index: 61;
+}
+
+.tour-card p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tour-card div {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.tour-card button {
+  padding: 4px 12px;
+  border: 1px solid #4a3f2c;
+  border-radius: 5px;
+  background: #241d13;
+  color: #e8ddc8;
+  font-size: 12px;
+  cursor: pointer;
+}
 
 .tech-panel {
   width: 640px;

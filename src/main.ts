@@ -5,9 +5,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
 import { Simulation, type Colony } from './sim/sim';
+import { SPECIES } from './sim/sim';
 import { Hud } from './ui/hud';
 import { DiplomaticPanel } from './ui/diplomacy';
 import { TechPanel } from './ui/tech';
+import { buildScrapMeshes, ScrapReader, markRead } from './ui/story';
+import { HelpPanel, startTour, tourDone } from './ui/help';
+import { saveGame, loadGame, hasSave, clearSave } from './sim/save';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
@@ -71,6 +75,9 @@ const playerColony = (): Colony | undefined =>
 
 const panel = new DiplomaticPanel(app, sim);
 const techPanel = new TechPanel(app, sim);
+const scraps = buildScrapMeshes(scene);
+const reader = new ScrapReader(app);
+const help = new HelpPanel(app, sim);
 
 const hud = new Hud(app, sim, camera, renderer.domElement, {
   onTrain: (caste) => {
@@ -93,6 +100,7 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
     sim.playerColony = id;
     const c = sim.colonies[id];
     if (c !== undefined) c.player = true;
+    if (!tourDone()) startTour(sim);
   },
   getSpeed: () => speed,
   onCommand: (x, z) => {
@@ -119,20 +127,98 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
   },
   onOpenDiplomacy: (focus) => panel.toggle(focus),
   onOpenTech: () => techPanel.toggle(),
-});
+  onScrap: (id) => {
+    reader.open(id);
+    markRead(id);
+  },
+  onOpenHelp: () => help.toggle(),
+}, scraps);
+
+// Continue a saved shelf, or start fresh from the colony picker.
+if (hasSave()) {
+  const grid = document.querySelector('.start-grid');
+  if (grid !== null) {
+    const cont = document.createElement('button');
+    cont.className = 'start-colony';
+    const s = document.createElement('strong');
+    s.textContent = 'Continue shelf';
+    const e = document.createElement('em');
+    e.textContent = 'Resume the autosaved run.';
+    cont.append(s, e);
+    cont.addEventListener('click', () => {
+      if (loadGame(sim)) {
+        document.querySelector('.start-overlay')?.remove();
+        hud.show();
+      }
+    });
+    grid.prepend(cont);
+  }
+}
 
 // ---------------------------------------------------------------- loop
 
 const clock = new THREE.Clock();
 let simTime = 0;
 let shadowsBaked = false;
+let saveAcc = 0;
+let gameOver = false;
+
+const watermark = document.createElement('div');
+watermark.className = 'watermark';
+watermark.textContent = 'reading — the shelf waits at a quarter speed';
+watermark.style.display = 'none';
+app.appendChild(watermark);
+
+function showEndgame(survivors: number): void {
+  const ov = document.createElement('div');
+  ov.className = 'endgame';
+  const box = document.createElement('div');
+  box.className = 'endgame-box';
+  const h = document.createElement('h2');
+  if (survivors === 1) {
+    const winner = sim.colonies.find((c) => c.alive);
+    h.textContent =
+      winner === undefined
+        ? 'The shelf takes everyone'
+        : `${SPECIES[winner.species]!.name} colony rules the shelf`;
+  } else {
+    h.textContent = 'The shelf takes everyone';
+  }
+  const p = document.createElement('p');
+  p.textContent = `Season length ${Math.round(sim.time / 60)} min · survivors ${survivors} · the jars stay on the shelf.`;
+  const btn = document.createElement('button');
+  btn.textContent = 'New shelf';
+  btn.addEventListener('click', () => {
+    clearSave();
+    location.reload();
+  });
+  box.append(h, p, btn);
+  ov.appendChild(box);
+  document.body.appendChild(ov);
+}
 
 function frame(): void {
   try {
     const dt = Math.min(clock.getDelta(), 0.05);
-    const simDt = paused ? 0 : dt * speed;
+    const factor = reader.isOpen ? 0.25 : 1;
+    const simDt = paused ? 0 : dt * speed * factor;
     simTime += simDt;
     if (simDt > 0) sim.tick(simDt);
+    watermark.style.display = reader.isOpen ? '' : 'none';
+    saveAcc += simDt;
+    if (saveAcc > 10) {
+      saveAcc = 0;
+      saveGame(sim);
+      hud.autosaved();
+    }
+    if (!gameOver && sim.time > 60) {
+      const survivors = sim.colonies.filter((c) => c.alive).length;
+      if (survivors <= 1) {
+        gameOver = true;
+        paused = true;
+        showEndgame(survivors);
+      }
+    }
     swarm.sync(sim.agents(), simTime, hud.selected);
     hud.update(sim, dt);
     world.updateDust(simTime);
@@ -170,6 +256,8 @@ window.addEventListener('resize', () => {
   hud,
   panel,
   techPanel,
+  reader,
+  save: () => saveGame(sim),
 };
 
 // ---------------------------------------------------------------- mobile warning

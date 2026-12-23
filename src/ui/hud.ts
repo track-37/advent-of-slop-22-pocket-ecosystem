@@ -27,6 +27,8 @@ export interface HudHooks {
   onRetreat: () => void;
   onOpenDiplomacy: (focus: number | null) => void;
   onOpenTech: () => void;
+  onScrap: (id: string) => void;
+  onOpenHelp: () => void;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -42,6 +44,7 @@ export class Hud {
   private hooks: HudHooks;
   private camera: THREE.Camera;
   private canvas: HTMLCanvasElement;
+  private scraps: THREE.Mesh[];
 
   private root: HTMLElement;
   private hud: HTMLElement;
@@ -61,6 +64,7 @@ export class Hud {
   private docBtns: Record<string, HTMLElement> = {};
   private alertsEl: HTMLElement;
   private selbox: HTMLElement;
+  private autosaveEl: HTMLElement;
   private seat: HTMLCanvasElement;
   private seenEvents = 0;
   private acc = 0;
@@ -72,11 +76,13 @@ export class Hud {
     camera: THREE.Camera,
     canvas: HTMLCanvasElement,
     hooks: HudHooks,
+    scraps: THREE.Mesh[],
   ) {
     this.sim = sim;
     this.hooks = hooks;
     this.camera = camera;
     this.canvas = canvas;
+    this.scraps = scraps;
     this.root = root;
 
     // ---- start overlay
@@ -117,6 +123,7 @@ export class Hud {
     pauseBtn.textContent = '⏸';
     pauseBtn.addEventListener('click', () => this.setPaused(!this.paused));
     this.pauseBtn = pauseBtn;
+    this.autosaveEl = el('div', 'autosave', top);
     for (const s of SPEEDS) {
       const b = el('button', 'speed', speeds);
       b.textContent = `${s}×`;
@@ -185,6 +192,18 @@ export class Hud {
     this.hooks.onSpeed(p ? 0 : 1);
   }
 
+  /** Show the HUD after a colony pick or a loaded save. */
+  show(): void {
+    this.hud.style.display = '';
+  }
+
+  /** Flash the "autosaved" indicator (fades after 2 s). */
+  autosaved(): void {
+    this.autosaveEl.textContent = '✓ autosaved';
+    this.autosaveEl.classList.add('show');
+    window.setTimeout(() => this.autosaveEl.classList.remove('show'), 2000);
+  }
+
   // ---------------------------------------------------------- box select
 
   private dragStart: { x: number; y: number } | null = null;
@@ -240,7 +259,22 @@ export class Hud {
       this.dragStart = null;
       this.selbox.style.display = 'none';
       if (Math.abs(e.clientX - start.x) < 6 && Math.abs(e.clientY - start.y) < 6) {
-        this.selected.clear(); // plain click deselects
+        // plain click: a scrap under the cursor opens its reader, else deselect
+        const rect = this.canvas.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(ndc, this.camera);
+        const hits = ray.intersectObjects(this.scraps, false);
+        const hit = hits[0];
+        if (hit !== undefined) {
+          const id = hit.object.userData.scrapId;
+          if (typeof id === 'string') this.hooks.onScrap(id);
+          return;
+        }
+        this.selected.clear();
         return;
       }
       this.selectInBox(start, { x: e.clientX, y: e.clientY });
@@ -276,6 +310,7 @@ export class Hud {
       else if (e.key === 'f' || e.key === 'F') this.hooks.onRetreat();
       else if (e.key === 'o' || e.key === 'O') this.hooks.onOpenDiplomacy(null);
       else if (e.key === 't' || e.key === 'T') this.hooks.onOpenTech();
+      else if (e.key === 'u' || e.key === 'U') this.hooks.onOpenHelp();
       else if (e.key >= '1' && e.key <= '4') {
         this.paused = false;
         this.hooks.onSpeed(SPEEDS[Number(e.key) - 1]!);
