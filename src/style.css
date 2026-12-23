@@ -403,3 +403,231 @@ body {
   color: #9a8f78;
   line-height: 1.4;
 }
+
+/* ------------------------------------------------- diplomacy panel */
+
+.diplo-panel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 780px;
+  max-width: 94vw;
+  height: 480px;
+  max-height: 86vh;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 190px 1fr 180px;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #4a3f2c;
+  border-radius: 10px;
+  background: #171310f2;
+  color: #e8ddc8;
+  font-family: Georgia, 'Times New Roman', serif;
+  box-shadow: 0 8px 40px #000000cc;
+}
+
+.diplo-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  border: none;
+  background: none;
+  color: #9a8f78;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.diplo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.diplo-row {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #3a3226;
+  border-radius: 6px;
+  background: #221c14;
+  color: #c8bda6;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.diplo-row.sel {
+  border-color: #8a744a;
+  color: #ffe9b8;
+}
+
+.diplo-status {
+  font-size: 11px;
+  color: #9a8f78;
+}
+
+.op-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  background: #3a3226;
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+}
+
+.op-bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+}
+
+.diplo-eye {
+  font-size: 11px;
+}
+
+.diplo-center {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.diplo-head {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.diplo-head span {
+  color: #9a8f78;
+  font-size: 12px;
+}
+
+.diplo-debt {
+  color: #d47a6a;
+}
+
+.diplo-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.diplo-tabs button {
+  padding: 4px 12px;
+  border: 1px solid #3a3226;
+  border-radius: 5px;
+  background: #221c14;
+  color: #c8bda6;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.diplo-tabs button.on {
+  background: #4a3c22;
+  color: #ffe9b8;
+}
+
+.diplo-log {
+  font-size: 11px;
+  color: #9a8f78;
+  margin-bottom: 10px;
+  line-height: 1.5;
+}
+
+.diplo-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.diplo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #4a3f2c;
+  border-radius: 7px;
+  background: #241d13;
+  color: #e8ddc8;
+  cursor: pointer;
+  text-align: left;
+}
+
+.diplo-card strong {
+  font-size: 12px;
+}
+
+.diplo-card em {
+  font-size: 10px;
+  color: #9a8f78;
+}
+
+.diplo-slider {
+  width: 100%;
+  margin: 8px 0;
+}
+
+.diplo-intel {
+  font-size: 11px;
+  color: #c8bda6;
+  line-height: 1.6;
+  border-left: 1px solid #3a3226;
+  padding-left: 10px;
+}
+
+.diplo-intel strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #ffe9b8;
+}
+
+.diplo-offers {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.offer-card {
+  padding: 8px;
+  border: 1px solid #6a5836;
+  border-radius: 7px;
+  background: #2a2318;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.offer-card button {
+  padding: 3px 8px;
+  border: 1px solid #4a3f2c;
+  border-radius: 4px;
+  background: #221c14;
+  color: #c8bda6;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.diplo-toast {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border: 1px solid #6a5836;
+  border-radius: 6px;
+  background: #2a2318;
+  color: #ffe9b8;
+  font-size: 12px;
+  z-index: 5;
+}

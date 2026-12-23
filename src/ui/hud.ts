@@ -25,6 +25,7 @@ export interface HudHooks {
   getSpeed: () => number;
   onCommand: (x: number, z: number) => void; // right-click on the shelf
   onRetreat: () => void;
+  onOpenDiplomacy: (focus: number | null) => void;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -134,7 +135,7 @@ export class Hud {
       el('span', 'chip-name', chip).textContent = SPECIES[c.species]!.name;
       el('span', 'chip-pop', chip);
       this.chipEls.push(chip);
-      chip.addEventListener('click', () => this.focusChip(chip));
+      chip.addEventListener('click', () => this.hooks.onOpenDiplomacy(c.id));
     }
 
     // Bottom pane
@@ -178,12 +179,6 @@ export class Hud {
   private setPaused(p: boolean): void {
     this.paused = p;
     this.hooks.onSpeed(p ? 0 : 1);
-  }
-
-  private focusChip(chip: HTMLElement): void {
-    // Round 5 opens the diplomacy panel on this colony; for now just flash it.
-    chip.classList.add('flash');
-    setTimeout(() => chip.classList.remove('flash'), 400);
   }
 
   // ---------------------------------------------------------- box select
@@ -275,6 +270,7 @@ export class Hud {
       } else if (e.key === 'q' || e.key === 'Q') this.hooks.onTrain('worker');
       else if (e.key === 'w' || e.key === 'W') this.hooks.onTrain('soldier');
       else if (e.key === 'f' || e.key === 'F') this.hooks.onRetreat();
+      else if (e.key === 'o' || e.key === 'O') this.hooks.onOpenDiplomacy(null);
       else if (e.key >= '1' && e.key <= '4') {
         this.paused = false;
         this.hooks.onSpeed(SPEEDS[Number(e.key) - 1]!);

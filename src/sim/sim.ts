@@ -7,6 +7,17 @@
 import * as THREE from 'three';
 import type { JarInfo } from '../scene/world';
 import { createFoodNodeMesh } from '../scene/world';
+import {
+  initRelations,
+  tickRelations,
+  tickAIDiplomacy,
+  mayAttack,
+  betray,
+  setWar,
+  rel,
+  type Relation,
+  type Offer,
+} from './diplomacy';
 
 export const SPECIES = [
   { name: 'Carpenter', lay: 1.0, color: 0x8b3a2e },
@@ -94,6 +105,9 @@ export interface Colony {
   // Round 4 war layer:
   aggression: number; // personality 0..1
   aiTimer: number;
+  // Round 5 diplomacy:
+  relations: Relation[];
+  aiDiploTimer: number;
 }
 
 export interface SimEvent {
@@ -137,6 +151,7 @@ export class Simulation {
   nodes: FoodNode[] = [];
   time = 0;
   events: SimEvent[] = [];
+  offers: Offer[] = [];
   playerColony: number | null = null;
   private trickleTimer = 0;
   private initialStock = 0;
@@ -165,8 +180,11 @@ export class Simulation {
         criticalFlagged: false,
         aggression: [0.5, 0.85, 0.6, 0.3, 0.55][i]!,
         aiTimer: 2 + i,
+        relations: [],
+        aiDiploTimer: 8 + i * 3,
       });
     }
+    initRelations(this);
     this.nodes.push(
       makeNode('sugar', 0.12, 0.14, 260),
       makeNode('crumbs', -0.45, 0.16, 90),
@@ -199,6 +217,9 @@ export class Simulation {
     this.time += dt;
     for (const c of this.colonies) this.tickColony(c, dt);
     this.combat(dt);
+    tickRelations(this, dt);
+    tickAIDiplomacy(this, dt);
+    this.offers = this.offers.filter((o) => o.expires > this.time);
     this.tickNodes(dt);
   }
 
@@ -216,7 +237,7 @@ export class Simulation {
     }
     if (c.food < 15 && !c.criticalFlagged) {
       c.criticalFlagged = true;
-      this.emit(c, c.player ? 'Your food stores are critical.' : `Colony ${c.id} is starving.`, 'bad');
+      this.emitEvent(c, c.player ? 'Your food stores are critical.' : `Colony ${c.id} is starving.`, 'bad');
     }
     if (c.food > 25) c.criticalFlagged = false;
 
@@ -259,7 +280,7 @@ export class Simulation {
     if (c.queenHp <= 0 || c.workers + c.soldiers + c.brood < 1) {
       c.alive = false;
       for (const a of c.agents) a.state = 'idle';
-      this.emit(c, c.player ? 'Your colony has fallen.' : `Colony ${c.id} (${SPECIES[c.species]!.name}) is eliminated.`, 'bad');
+      this.emitEvent(c, c.player ? 'Your colony has fallen.' : `Colony ${c.id} (${SPECIES[c.species]!.name}) is eliminated.`, 'bad');
     }
 
     this.syncAgents(c);
@@ -274,7 +295,8 @@ export class Simulation {
     if (c.alive && c.queue[caste] < 10) c.queue[caste] += 1;
   }
 
-  private emit(c: Colony, text: string, kind: SimEvent['kind']): void {
+  /** Public event emitter (diplomacy + HUD toasts). */
+  emitEvent(c: Colony, text: string, kind: SimEvent['kind']): void {
     this.events.push({ t: this.time, text, kind });
     if (this.events.length > 40) this.events.shift();
   }
@@ -493,9 +515,24 @@ export class Simulation {
     return false;
   }
 
-  /** Order a colony's army at a target colony (siege) or a shelf point. */
+  /** Order a colony's army at a target colony (siege) or a shelf point.
+   *  Attacking a treaty partner is a betrayal; attacking anyone starts war. */
   orderAttack(c: Colony, targetColony: number, px?: number, pz?: number): void {
     const t = targetColony >= 0 ? this.colonies[targetColony] : undefined;
+    if (t !== undefined && t.alive && t.id !== c.id) {
+      const r = rel(this, c.id, t.id);
+      if (!r.war) {
+        if (r.treaty !== 'none') {
+          betray(this, c.id, t.id, 20);
+          this.emitEvent(
+            c,
+            `${SPECIES[c.species]!.name} breaks the treaty with ${SPECIES[t.species]!.name}.`,
+            'bad',
+          );
+        }
+        setWar(this, c.id, t.id, true);
+      }
+    }
     const tx = t !== undefined ? t.jar.mouth.x : (px ?? 0);
     const tz = t !== undefined ? t.jar.mouth.z : (pz ?? 0);
     let announced = false;
@@ -508,7 +545,7 @@ export class Simulation {
       if (!announced && sa.targetColony === targetColony) announced = true;
     }
     if (announced && t !== undefined) {
-      this.emit(c, `${SPECIES[c.species]!.name} marches on ${SPECIES[t.species]!.name}.`, 'bad');
+      this.emitEvent(c, `${SPECIES[c.species]!.name} marches on ${SPECIES[t.species]!.name}.`, 'bad');
     }
   }
 
@@ -558,7 +595,56 @@ export class Simulation {
         best = j;
       }
     }
-    if (best !== null) this.orderAttack(c, best.id);
+    if (best !== null && mayAttack(this, c.id, best.id)) this.orderAttack(c, best.id);
+  }
+
+  /** Player declares war (betrayal if a treaty stands). */
+  declareWar(c: Colony, targetId: number): void {
+    const t = this.colonies[targetId];
+    if (t === undefined || !t.alive || t.id === c.id) return;
+    const r = rel(this, c.id, targetId);
+    if (r.war) return;
+    if (r.treaty !== 'none') {
+      betray(this, c.id, targetId, 20);
+      this.emitEvent(
+        c,
+        `${SPECIES[c.species]!.name} breaks the treaty with ${SPECIES[t.species]!.name}.`,
+        'bad',
+      );
+    }
+    setWar(this, c.id, targetId, true);
+    r.opinion -= 10;
+    rel(this, targetId, c.id).opinion -= 10;
+  }
+
+  /** Player accepts an incoming offer (peace / tribute / nap). */
+  acceptOffer(id: number): void {
+    const idx = this.offers.findIndex((o) => o.id === id);
+    if (idx < 0) return;
+    const o = this.offers[idx]!;
+    this.offers.splice(idx, 1);
+    const from = this.colonies[o.from];
+    const me = this.colonies[this.playerColony ?? -1];
+    if (from === undefined || me === undefined) return;
+    if (o.kind === 'peace') {
+      setWar(this, me.id, from.id, false);
+      this.emitEvent(me, `Peace with ${SPECIES[from.species]!.name}.`, 'good');
+    } else if (o.kind === 'tribute') {
+      const amount = Math.min(o.amount, from.food);
+      from.food -= amount;
+      me.food += amount;
+      rel(this, from.id, me.id).opinion += 4;
+      rel(this, from.id, me.id).protectedUntil = this.time + 120;
+      this.emitEvent(
+        me,
+        `${SPECIES[from.species]!.name} pays ${Math.round(amount)} food as tribute.`,
+        'good',
+      );
+    } else if (o.kind === 'nap') {
+      rel(this, from.id, me.id).treaty = 'nap';
+      rel(this, me.id, from.id).treaty = 'nap';
+      this.emitEvent(me, `Non-aggression pact with ${SPECIES[from.species]!.name}.`, 'good');
+    }
   }
 
   private tickAgents(c: Colony, dt: number): void {
@@ -723,7 +809,7 @@ export class Simulation {
       if (n.stock <= 0) {
         n.alive = false;
         n.mesh.visible = false;
-        this.emit(this.colonies[0]!, `A food source ran dry (${n.kind}).`, 'info');
+        this.emitEvent(this.colonies[0]!, `A food source ran dry (${n.kind}).`, 'info');
         continue;
       }
       const frac = n.stock / n.maxStock;

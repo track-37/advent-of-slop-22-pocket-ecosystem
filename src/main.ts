@@ -6,6 +6,7 @@ import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
 import { Simulation, type Colony } from './sim/sim';
 import { Hud } from './ui/hud';
+import { DiplomaticPanel } from './ui/diplomacy';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
@@ -67,6 +68,8 @@ let paused = false;
 const playerColony = (): Colony | undefined =>
   sim.playerColony === null ? undefined : sim.colonies[sim.playerColony];
 
+const panel = new DiplomaticPanel(app, sim);
+
 const hud = new Hud(app, sim, camera, renderer.domElement, {
   onTrain: (caste) => {
     const c = playerColony();
@@ -112,6 +115,7 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
     const c = playerColony();
     if (c !== undefined) sim.retreat(c);
   },
+  onOpenDiplomacy: (focus) => panel.toggle(focus),
 });
 
 // ---------------------------------------------------------------- loop
@@ -161,6 +165,7 @@ window.addEventListener('resize', () => {
   jars: world.jars,
   sim,
   hud,
+  panel,
 };
 
 // ---------------------------------------------------------------- mobile warning
