@@ -1,4 +1,117 @@
-// The page starts here. This line only shows that it is published.
+// Day 22 — Pocket ecosystem. Entry point: renderer, camera, world, ants, loop.
+import './style.css';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildWorld } from './scene/world';
+import { createAntSwarm } from './scene/ants';
+
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
-app.textContent = 'Nothing here yet.';
+
+// ---------------------------------------------------------------- renderer
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+// Static scene: bake shadows once (render spec §5).
+renderer.shadowMap.autoUpdate = false;
+renderer.transmissionResolutionScale = 1.0;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0c0a08);
+scene.fog = new THREE.Fog(0x0c0a08, 2.5, 7);
+scene.userData.renderer = renderer; // PMREM in buildLights needs it
+
+const camera = new THREE.PerspectiveCamera(
+  40,
+  window.innerWidth / window.innerHeight,
+  0.05,
+  20,
+);
+camera.position.set(0, 0.62, 1.45);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.08, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.5;
+controls.maxDistance = 3.2;
+controls.minPolarAngle = 0.45;
+controls.maxPolarAngle = 1.32; // keep the 3/4 diorama read
+controls.update();
+
+// ---------------------------------------------------------------- world
+
+const world = buildWorld(scene);
+const swarm = createAntSwarm(scene, world.jars, 600);
+
+// ---------------------------------------------------------------- loop
+
+const clock = new THREE.Clock();
+let simTime = 0;
+let shadowsBaked = false;
+
+function frame(): void {
+  try {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    simTime += dt;
+    swarm.update(dt, simTime);
+    world.updateDust(simTime);
+    controls.update();
+    renderer.render(scene, camera);
+    if (!shadowsBaked) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsBaked = true;
+    }
+  } catch (err) {
+    // Keep the loop alive; surface the stack (workspace rule, day 14).
+    (window as unknown as { lastFrameError?: string }).lastFrameError =
+      err instanceof Error ? (err.stack ?? err.message) : String(err);
+    console.error(err);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Debug handle for headless probes (workspace convention).
+(window as unknown as { pocket?: unknown }).pocket = {
+  renderer,
+  scene,
+  camera,
+  controls,
+  swarm,
+  jars: world.jars,
+};
+
+// ---------------------------------------------------------------- mobile warning
+
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+const noHover = window.matchMedia('(hover: none)').matches;
+if (coarse || noHover) {
+  const overlay = document.createElement('div');
+  overlay.className = 'mobile-warning';
+  const box = document.createElement('div');
+  box.className = 'mobile-warning-box';
+  const h = document.createElement('h2');
+  h.textContent = 'Pocket ecosystem';
+  const p = document.createElement('p');
+  p.textContent =
+    'This shelf is built for a mouse and keyboard — five colonies, diplomacy, and war are hard to command on a phone. Please play on desktop.';
+  const btn = document.createElement('button');
+  btn.textContent = 'Show the shelf anyway';
+  btn.addEventListener('click', () => overlay.remove());
+  box.append(h, p, btn);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+}

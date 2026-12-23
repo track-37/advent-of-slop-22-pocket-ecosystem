@@ -1,0 +1,61 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0c0a08;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#app canvas {
+  display: block;
+}
+
+/* "Please play on desktop" overlay (render/ui spec §7.1). */
+.mobile-warning {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 6, 4, 0.88);
+  backdrop-filter: blur(4px);
+}
+
+.mobile-warning-box {
+  max-width: 320px;
+  padding: 24px 28px;
+  border: 1px solid #3a3226;
+  border-radius: 10px;
+  background: #171310;
+  color: #e8ddc8;
+  font-family: Georgia, 'Times New Roman', serif;
+  text-align: center;
+}
+
+.mobile-warning-box h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+
+.mobile-warning-box p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #c8bda6;
+}
+
+.mobile-warning-box button {
+  padding: 8px 18px;
+  border: 1px solid #5a4c36;
+  border-radius: 6px;
+  background: #2a2318;
+  color: #e8ddc8;
+  font-size: 13px;
+  cursor: pointer;
+}
