@@ -40,7 +40,18 @@ export interface FoodNode {
   alive: boolean;
 }
 
-export type AgentState = 'idle' | 'out' | 'harvest' | 'back' | 'deposit';
+export type AgentState =
+  | 'idle'
+  | 'out'
+  | 'harvest'
+  | 'back'
+  | 'deposit'
+  | 'guard'
+  | 'march'
+  | 'fight'
+  | 'siege'
+  | 'return'
+  | 'flee';
 
 export interface Agent {
   colony: number;
@@ -53,6 +64,11 @@ export interface Agent {
   timer: number;
   node: FoodNode | null;
   carrying: boolean;
+  // Soldier / command fields:
+  soldier: boolean;
+  tx: number;
+  tz: number;
+  targetColony: number; // -1 = none
 }
 
 export interface Colony {
@@ -67,6 +83,7 @@ export interface Colony {
   queenHp: number;
   alive: boolean;
   agents: Agent[];
+  soldierAgents: Agent[];
   // Round 3 command layer:
   player: boolean;
   doctrine: 'grow' | 'war' | 'hoard';
@@ -74,6 +91,9 @@ export interface Colony {
   netRate: number; // food per second, smoothed
   lastFood: number;
   criticalFlagged: boolean;
+  // Round 4 war layer:
+  aggression: number; // personality 0..1
+  aiTimer: number;
 }
 
 export interface SimEvent {
@@ -82,7 +102,21 @@ export interface SimEvent {
   kind: 'bad' | 'good' | 'info';
 }
 
-const TRAIN_COST = { worker: 2, soldier: 4 } as const;
+const TRAIN_COST = { worker: 2, soldier: 3 } as const;
+
+// Round 4 combat constants (research/day22-ants.md: Lanchester linear vs
+// square law; chokepoints fight linearly, the open shelf quadratically).
+const K_PAIR = 0.004; // losses per engaged pair per second (square law)
+const K_LIN = 0.3; // losses per colony per second inside a chokepoint
+const HOME_BONUS = 1.6; // attacker losses multiplier at the defender's door
+const SIEGE = 2.0; // queen hp lost per besieging soldier per second
+const STEAL = 2; // brood stolen per second by slave-makers
+const SOLDIER_CAP = 60;
+const FORAGING_STATES: AgentState[] = ['out', 'harvest', 'back', 'deposit'];
+const CHOKE_POINTS: [number, number, number][] = [
+  [0.0, -0.02, 0.1], // the cracked jar
+  [0.3, 0.06, 0.12], // the fallen jar
+];
 
 const DOCTRINE = {
   grow: { soldierShare: 0.05, layMult: 1.3, forageTarget: 30 },
@@ -122,12 +156,15 @@ export class Simulation {
         queenHp: 100,
         alive: true,
         agents: [],
+        soldierAgents: [],
         player: false,
         doctrine: 'grow',
         queue: { worker: 0, soldier: 0 },
         netRate: 0,
         lastFood: 30,
         criticalFlagged: false,
+        aggression: [0.5, 0.85, 0.6, 0.3, 0.55][i]!,
+        aiTimer: 2 + i,
       });
     }
     this.nodes.push(
@@ -144,9 +181,15 @@ export class Simulation {
   /** All rendered agents across colonies (for the instanced swarm). */
   agents(): Agent[] {
     const out: Agent[] = [];
-    for (const c of this.colonies) for (const a of c.agents) out.push(a);
+    for (const c of this.colonies) {
+      for (const a of c.agents) out.push(a);
+      for (const a of c.soldierAgents) out.push(a);
+    }
     return out;
   }
+
+  /** Active battle spots for the seat map: key "i-j" -> {x, z, until}. */
+  fightSpots: Map<string, { x: number; z: number; until: number }> = new Map();
 
   totalStock(): number {
     return this.nodes.reduce((s, n) => s + (n.alive ? n.stock : 0), 0);
@@ -155,6 +198,7 @@ export class Simulation {
   tick(dt: number): void {
     this.time += dt;
     for (const c of this.colonies) this.tickColony(c, dt);
+    this.combat(dt);
     this.tickNodes(dt);
   }
 
@@ -196,7 +240,7 @@ export class Simulation {
     if (c.food > 20 && pop < POP_CAP) {
       const sp = SPECIES[c.species]!;
       const foodFactor = c.food < 50 ? c.food / 50 : 1;
-      const rate = 0.06 * sp.lay * doc.layMult * foodFactor;
+      const rate = 0.11 * sp.lay * doc.layMult * foodFactor;
       const eggs = rate * dt;
       c.brood += eggs;
       c.food -= eggs * EGG_FOOD_COST;
@@ -219,7 +263,10 @@ export class Simulation {
     }
 
     this.syncAgents(c);
+    this.syncSoldiers(c);
     this.tickAgents(c, dt);
+    this.tickSoldiers(c, dt);
+    this.tickAI(c, dt);
   }
 
   /** Queue caste training (player command). */
@@ -248,9 +295,270 @@ export class Simulation {
         timer: Math.random() * 2,
         node: null,
         carrying: false,
+        soldier: false,
+        tx: 0,
+        tz: 0,
+        targetColony: -1,
       });
     }
     if (c.agents.length > want) c.agents.length = want;
+  }
+
+  /** Keep the rendered soldier pool in step with the soldier count. */
+  private syncSoldiers(c: Colony): void {
+    const want = Math.min(Math.floor(c.soldiers), SOLDIER_CAP);
+    while (c.soldierAgents.length < want) {
+      const m = c.jar.mouth;
+      c.soldierAgents.push({
+        colony: c.id,
+        x: m.x + (Math.random() - 0.5) * 0.05,
+        z: m.z + (Math.random() - 0.5) * 0.05,
+        heading: Math.random() * Math.PI * 2,
+        speed: WORKER_SPEED * 0.8 * (0.9 + Math.random() * 0.2),
+        scale: 1.25,
+        state: 'guard',
+        timer: 0,
+        node: null,
+        carrying: false,
+        soldier: true,
+        tx: m.x,
+        tz: m.z,
+        targetColony: -1,
+      });
+    }
+    if (c.soldierAgents.length > want) c.soldierAgents.length = want;
+  }
+
+  private tickSoldiers(c: Colony, dt: number): void {
+    for (const sa of c.soldierAgents) {
+      switch (sa.state) {
+        case 'guard': {
+          // Defend the home mouth: charge the nearest enemy soldier in range.
+          let target: Agent | null = null;
+          let bd = 0.12;
+          for (const o of this.colonies) {
+            if (o.id === c.id || !o.alive) continue;
+            for (const e of o.soldierAgents) {
+              const d = Math.hypot(e.x - sa.x, e.z - sa.z);
+              if (d < bd) {
+                bd = d;
+                target = e;
+              }
+            }
+          }
+          if (target !== null) {
+            this.walkTo(sa, target.x, target.z, dt);
+            break;
+          }
+          const m = c.jar.mouth;
+          if (Math.hypot(m.x - sa.x, m.z - sa.z) > 0.06) {
+            this.walkTo(sa, m.x, m.z, dt);
+          } else {
+            sa.heading += (Math.random() - 0.5) * 1.5 * dt;
+            sa.x += Math.sin(sa.heading) * sa.speed * 0.25 * dt;
+            sa.z += Math.cos(sa.heading) * sa.speed * 0.25 * dt;
+          }
+          break;
+        }
+        case 'march': {
+          this.walkTo(sa, sa.tx, sa.tz, dt);
+          if (sa.targetColony >= 0) {
+            const t = this.colonies[sa.targetColony];
+            if (t === undefined || !t.alive) {
+              sa.state = 'guard';
+              sa.targetColony = -1;
+              break;
+            }
+            const tm = t.jar.mouth;
+            if (Math.hypot(tm.x - sa.x, tm.z - sa.z) < 0.06) sa.state = 'siege';
+          } else if (Math.hypot(sa.tx - sa.x, sa.tz - sa.z) < 0.04) {
+            sa.state = 'guard';
+          }
+          break;
+        }
+        case 'siege': {
+          const t = this.colonies[sa.targetColony];
+          if (t === undefined || !t.alive) {
+            sa.state = 'guard';
+            sa.targetColony = -1;
+            break;
+          }
+          if (c.species === 4) {
+            // Slave-maker: steal brood and assimilate it as workers.
+            t.brood = Math.max(0, t.brood - STEAL * dt);
+            if (c.workers + c.soldiers < POP_CAP) c.workers += 0.5 * dt;
+          } else {
+            t.queenHp -= SIEGE * dt;
+          }
+          if (c.soldiers < t.soldiers * 0.6) sa.state = 'return';
+          break;
+        }
+        case 'return': {
+          const m = c.jar.mouth;
+          this.walkTo(sa, m.x, m.z, dt);
+          if (Math.hypot(m.x - sa.x, m.z - sa.z) < 0.05) {
+            sa.state = 'guard';
+            sa.targetColony = -1;
+          }
+          break;
+        }
+        case 'fight': {
+          // Losses are applied in combat(); here they just scrum.
+          sa.heading += (Math.random() - 0.5) * 6 * dt;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  /** Pairwise attrition: every enemy pair trades blows (square law);
+   *  chokepoint pairs collapse to one linear loss per colony. */
+  private combat(dt: number): void {
+    const losses = new Map<number, number>();
+    const chokeLoss = new Set<number>();
+    const marked = new Set<Agent>();
+    for (let i = 0; i < this.colonies.length; i++) {
+      const A = this.colonies[i]!;
+      if (!A.alive) continue;
+      for (let j = i + 1; j < this.colonies.length; j++) {
+        const B = this.colonies[j]!;
+        if (!B.alive) continue;
+        let pairs = 0;
+        let sx = 0;
+        let sz = 0;
+        for (const a of A.soldierAgents) {
+          for (const b of B.soldierAgents) {
+            if (Math.hypot(a.x - b.x, a.z - b.z) < 0.06) {
+              pairs++;
+              sx += (a.x + b.x) / 2;
+              sz += (a.z + b.z) / 2;
+              a.state = 'fight';
+              b.state = 'fight';
+              marked.add(a);
+              marked.add(b);
+            }
+          }
+        }
+        if (pairs === 0) continue;
+        const midX = sx / pairs;
+        const midZ = sz / pairs;
+        if (this.inChoke(midX, midZ)) {
+          chokeLoss.add(i);
+          chokeLoss.add(j);
+        } else {
+          // Fighting at a door favours the defender.
+          const homeA =
+            Math.hypot(midX - A.jar.mouth.x, midZ - A.jar.mouth.z) < 0.09;
+          const homeB =
+            Math.hypot(midX - B.jar.mouth.x, midZ - B.jar.mouth.z) < 0.09;
+          let la = pairs * K_PAIR * dt;
+          let lb = pairs * K_PAIR * dt;
+          if (homeB) la *= HOME_BONUS;
+          if (homeA) lb *= HOME_BONUS;
+          losses.set(i, (losses.get(i) ?? 0) + la);
+          losses.set(j, (losses.get(j) ?? 0) + lb);
+        }
+        this.fightSpots.set(`${i}-${j}`, { x: midX, z: midZ, until: this.time + 2 });
+      }
+    }
+    // Soldiers marked fight without a partner this tick fall back.
+    for (const c of this.colonies) {
+      for (const sa of c.soldierAgents) {
+        if (sa.state === 'fight' && !marked.has(sa)) {
+          sa.state = sa.targetColony >= 0 ? 'march' : 'guard';
+        }
+      }
+    }
+    const ratio = (c: Colony) =>
+      c.soldierAgents.length > 0 ? c.soldiers / c.soldierAgents.length : 0;
+    for (const [ci, l] of losses) {
+      const c = this.colonies[ci]!;
+      c.soldiers = Math.max(0, c.soldiers - l * ratio(c));
+    }
+    for (const ci of chokeLoss) {
+      const c = this.colonies[ci]!;
+      c.soldiers = Math.max(0, c.soldiers - K_LIN * dt * ratio(c));
+    }
+    for (const [k, v] of this.fightSpots) {
+      if (v.until < this.time) this.fightSpots.delete(k);
+    }
+  }
+
+  private inChoke(x: number, z: number): boolean {
+    for (const [cx, cz, r] of CHOKE_POINTS) {
+      if (Math.hypot(x - cx, z - cz) < r) return true;
+    }
+    return false;
+  }
+
+  /** Order a colony's army at a target colony (siege) or a shelf point. */
+  orderAttack(c: Colony, targetColony: number, px?: number, pz?: number): void {
+    const t = targetColony >= 0 ? this.colonies[targetColony] : undefined;
+    const tx = t !== undefined ? t.jar.mouth.x : (px ?? 0);
+    const tz = t !== undefined ? t.jar.mouth.z : (pz ?? 0);
+    let announced = false;
+    for (const sa of c.soldierAgents) {
+      if (sa.state === 'fight') continue;
+      sa.state = 'march';
+      sa.targetColony = targetColony;
+      sa.tx = tx + (Math.random() - 0.5) * 0.06;
+      sa.tz = tz + (Math.random() - 0.5) * 0.06;
+      if (!announced && sa.targetColony === targetColony) announced = true;
+    }
+    if (announced && t !== undefined) {
+      this.emit(c, `${SPECIES[c.species]!.name} marches on ${SPECIES[t.species]!.name}.`, 'bad');
+    }
+  }
+
+  retreat(c: Colony): void {
+    for (const sa of c.soldierAgents) {
+      if (sa.state === 'march' || sa.state === 'siege' || sa.state === 'fight') {
+        sa.state = 'return';
+        sa.targetColony = -1;
+      }
+    }
+  }
+
+  /** AI war decisions every few seconds (research/day22-rts.md §c). */
+  private tickAI(c: Colony, dt: number): void {
+    c.aiTimer -= dt;
+    if (c.aiTimer > 0 || !c.alive || c.player) return;
+    c.aiTimer = 4;
+
+    // Keep a standing army proportional to aggression.
+    const armyTarget = 8 + c.aggression * 24;
+    if (c.soldiers < armyTarget && c.food > 15 && c.brood >= 1 && c.queue.soldier < 4) {
+      this.train(c, 'soldier');
+    }
+    const army = c.soldiers;
+    if (army < 6) return;
+
+    let leader: Colony | null = null;
+    for (const x of this.colonies) {
+      if (!x.alive) continue;
+      if (leader === null || x.workers + x.soldiers > leader.workers + leader.soldiers) leader = x;
+    }
+    let best: Colony | null = null;
+    let bestScore = 0;
+    for (const j of this.colonies) {
+      if (j.id === c.id || !j.alive) continue;
+      const ratio = army / (j.soldiers + 2);
+      const timing =
+        c.doctrine === 'war' ||
+        c.food > 70 ||
+        (c.aggression > 0.7 && this.time > 480 && this.time < 900);
+      if (!timing || ratio < 1.05) continue;
+      const preferLeader = leader !== null && leader.id === j.id;
+      const score =
+        ratio + (preferLeader ? 0.5 : 0) + (c.aggression > 0.6 ? -j.soldiers * 0.01 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = j;
+      }
+    }
+    if (best !== null) this.orderAttack(c, best.id);
   }
 
   private tickAgents(c: Colony, dt: number): void {
@@ -265,9 +573,15 @@ export class Simulation {
       Math.max(2, Math.ceil((eatRate / perAgent) * 1.6)),
     );
     let outCount = 0;
-    for (const a of c.agents) if (a.state !== 'idle') outCount++;
+    for (const a of c.agents) if (FORAGING_STATES.includes(a.state)) outCount++;
 
     for (const a of c.agents) {
+      // Workers flee battles (they are not combatants).
+      if (FORAGING_STATES.includes(a.state) && this.nearFight(a.x, a.z)) {
+        a.state = 'flee';
+        a.node = null;
+        a.carrying = false;
+      }
       switch (a.state) {
         case 'idle': {
           // Mill about the mouth while waiting (a live entrance, not a statue).
@@ -339,8 +653,24 @@ export class Simulation {
           }
           break;
         }
+        case 'flee': {
+          const m = c.jar.mouth;
+          this.walkTo(a, m.x, m.z, dt, 1.6);
+          if (Math.hypot(m.x - a.x, m.z - a.z) < 0.04) {
+            a.state = 'idle';
+            a.timer = 0.5 + Math.random();
+          }
+          break;
+        }
       }
     }
+  }
+
+  private nearFight(x: number, z: number): boolean {
+    for (const v of this.fightSpots.values()) {
+      if (Math.hypot(v.x - x, v.z - z) < 0.09) return true;
+    }
+    return false;
   }
 
   private pickNode(a: Agent): FoodNode | null {
@@ -359,7 +689,7 @@ export class Simulation {
     return best;
   }
 
-  private walkTo(a: Agent, tx: number, tz: number, dt: number): void {
+  private walkTo(a: Agent, tx: number, tz: number, dt: number, mul = 1): void {
     const dx = tx - a.x;
     const dz = tz - a.z;
     const desired = Math.atan2(dx, dz);
@@ -369,8 +699,8 @@ export class Simulation {
     a.heading += THREE.MathUtils.clamp(diff, -1.5, 1.5) * Math.min(1, dt * 5);
     // Slight wander so lines don't look robotic.
     a.heading += (Math.random() - 0.5) * 0.6 * dt;
-    a.x += Math.sin(a.heading) * a.speed * dt;
-    a.z += Math.cos(a.heading) * a.speed * dt;
+    a.x += Math.sin(a.heading) * a.speed * mul * dt;
+    a.z += Math.cos(a.heading) * a.speed * mul * dt;
     a.x = THREE.MathUtils.clamp(a.x, -0.74, 0.74);
     a.z = THREE.MathUtils.clamp(a.z, -0.18, 0.19);
     // Slide around upright jar footprints instead of through them.
@@ -380,9 +710,9 @@ export class Simulation {
       const dx = a.x - gp.x;
       const dz = a.z - gp.z;
       const d = Math.hypot(dx, dz);
-      if (d < 0.075 && d > 1e-5) {
-        a.x = gp.x + (dx / d) * 0.075;
-        a.z = gp.z + (dz / d) * 0.075;
+      if (d < 0.07 && d > 1e-5) {
+        a.x = gp.x + (dx / d) * 0.07;
+        a.z = gp.z + (dz / d) * 0.07;
       }
     }
   }

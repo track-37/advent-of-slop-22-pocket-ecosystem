@@ -19,6 +19,7 @@ export interface RenderAgent {
   heading: number;
   scale: number;
   carrying: boolean;
+  soldier: boolean;
 }
 
 function withPhase(geo: THREE.BufferGeometry, phase: number): THREE.BufferGeometry {
@@ -152,6 +153,7 @@ export function createAntSwarm(scene: THREE.Scene, maxCount: number): AntSwarm {
       mesh.setMatrixAt(i, m);
       const tint = COLONY_COLORS[a.colony] ?? 0x8b3a2e;
       color.setHex(tint);
+      if (a.soldier) color.multiplyScalar(0.55); // soldiers read darker
       if (a.carrying) color.lerp(loadColor, 0.35); // load reads pale
       if (selected !== undefined && selected.has(a)) color.lerp(white, 0.65);
       mesh.setColorAt(i, color);

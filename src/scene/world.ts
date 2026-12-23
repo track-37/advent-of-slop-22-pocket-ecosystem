@@ -128,8 +128,9 @@ function buildJar(
   const mouth = new THREE.Vector3(x, SHELF.boardY + JAR_HEIGHT, z);
   if (state !== 'fallen') {
     // Upright jars: the colony enters at the base (crack / tube gap), not the
-    // lid — so the milling entrance reads on the shelf.
-    mouth.set(x, SHELF.boardY + 0.004, z + JAR_RADIUS * 0.9);
+    // lid — so the milling entrance reads on the shelf. Sits OUTSIDE the
+    // jar-avoidance radius, or sieges could never reach it.
+    mouth.set(x, SHELF.boardY + 0.004, z + JAR_RADIUS + 0.015);
   }
   if (state === 'lidded' || state === 'lidAskew' || state === 'cracked') {
     const lid = makeLid(rust);

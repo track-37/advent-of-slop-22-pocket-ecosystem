@@ -23,6 +23,8 @@ export interface HudHooks {
   onSpeed: (s: number) => void; // 0 = pause
   onPickColony: (id: number) => void;
   getSpeed: () => number;
+  onCommand: (x: number, z: number) => void; // right-click on the shelf
+  onRetreat: () => void;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -187,8 +189,38 @@ export class Hud {
   // ---------------------------------------------------------- box select
 
   private dragStart: { x: number; y: number } | null = null;
+  private rightStart: { x: number; y: number } | null = null;
+
+  /** Project a screen point onto the shelf plane (y = 0). */
+  private shelfPoint(e: { clientX: number; clientY: number }): { x: number; z: number } | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    if (ray.ray.intersectPlane(plane, hit) === null) return null;
+    return { x: hit.x, z: hit.z };
+  }
 
   private bindPointer(): void {
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) this.rightStart = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (e.button === 2 && this.rightStart !== null) {
+        const moved = Math.hypot(e.clientX - this.rightStart.x, e.clientY - this.rightStart.y);
+        this.rightStart = null;
+        if (moved < 6) {
+          const p = this.shelfPoint(e);
+          if (p !== null) this.hooks.onCommand(p.x, p.z);
+        }
+      }
+    });
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       this.dragStart = { x: e.clientX, y: e.clientY };
@@ -242,6 +274,7 @@ export class Hud {
         this.setPaused(!this.paused);
       } else if (e.key === 'q' || e.key === 'Q') this.hooks.onTrain('worker');
       else if (e.key === 'w' || e.key === 'W') this.hooks.onTrain('soldier');
+      else if (e.key === 'f' || e.key === 'F') this.hooks.onRetreat();
       else if (e.key >= '1' && e.key <= '4') {
         this.paused = false;
         this.hooks.onSpeed(SPEEDS[Number(e.key) - 1]!);
@@ -346,6 +379,17 @@ export class Hud {
       ctx.beginPath();
       ctx.arc(mx(n.x), mz(n.z), 2 + 4 * (n.stock / n.maxStock), 0, Math.PI * 2);
       ctx.fill();
+    }
+    // Battles.
+    ctx.strokeStyle = '#a03020';
+    ctx.lineWidth = 2;
+    for (const v of sim.fightSpots.values()) {
+      ctx.beginPath();
+      ctx.moveTo(mx(v.x) - 4, mz(v.z) - 4);
+      ctx.lineTo(mx(v.x) + 4, mz(v.z) + 4);
+      ctx.moveTo(mx(v.x) + 4, mz(v.z) - 4);
+      ctx.lineTo(mx(v.x) - 4, mz(v.z) + 4);
+      ctx.stroke();
     }
     // Ants (sparse sample).
     for (const a of sim.agents()) {

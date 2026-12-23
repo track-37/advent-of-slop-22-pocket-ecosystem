@@ -90,6 +90,28 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
     if (c !== undefined) c.player = true;
   },
   getSpeed: () => speed,
+  onCommand: (x, z) => {
+    const c = playerColony();
+    if (c === undefined || !c.alive) return;
+    let anySoldier = false;
+    for (const a of hud.selected) {
+      if (a.soldier && a.colony === c.id) anySoldier = true;
+    }
+    if (!anySoldier) return;
+    let target = -1;
+    for (const j of sim.colonies) {
+      if (j.id === c.id || !j.alive) continue;
+      if (Math.hypot(j.jar.mouth.x - x, j.jar.mouth.z - z) < 0.1) {
+        target = j.id;
+        break;
+      }
+    }
+    sim.orderAttack(c, target, x, z);
+  },
+  onRetreat: () => {
+    const c = playerColony();
+    if (c !== undefined) sim.retreat(c);
+  },
 });
 
 // ---------------------------------------------------------------- loop
