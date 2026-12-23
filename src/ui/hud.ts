@@ -26,6 +26,7 @@ export interface HudHooks {
   onCommand: (x: number, z: number) => void; // right-click on the shelf
   onRetreat: () => void;
   onOpenDiplomacy: (focus: number | null) => void;
+  onOpenTech: () => void;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -152,6 +153,9 @@ export class Hud {
     this.trainS.addEventListener('click', () => hooks.onTrain('soldier'));
     this.queueW = el('span', 'queue', this.trainW);
     this.queueS = el('span', 'queue', this.trainS);
+    const techBtn = el('button', 'cmd', cmd);
+    techBtn.innerHTML = '<strong>Research</strong><span>brood tree · T</span>';
+    techBtn.addEventListener('click', () => hooks.onOpenTech());
     const doc = el('div', 'doctrine', cmd);
     for (const d of ['grow', 'war', 'hoard'] as const) {
       const b = el('button', 'doc', doc);
@@ -271,6 +275,7 @@ export class Hud {
       else if (e.key === 'w' || e.key === 'W') this.hooks.onTrain('soldier');
       else if (e.key === 'f' || e.key === 'F') this.hooks.onRetreat();
       else if (e.key === 'o' || e.key === 'O') this.hooks.onOpenDiplomacy(null);
+      else if (e.key === 't' || e.key === 'T') this.hooks.onOpenTech();
       else if (e.key >= '1' && e.key <= '4') {
         this.paused = false;
         this.hooks.onSpeed(SPEEDS[Number(e.key) - 1]!);

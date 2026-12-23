@@ -108,6 +108,9 @@ export interface Colony {
   // Round 5 diplomacy:
   relations: Relation[];
   aiDiploTimer: number;
+  // Round 6 tech:
+  tech: Record<string, boolean>;
+  research: { id: string; left: number } | null;
 }
 
 export interface SimEvent {
@@ -115,6 +118,47 @@ export interface SimEvent {
   text: string;
   kind: 'bad' | 'good' | 'info';
 }
+
+/** Species traits (research/day22-ants.md trait sheets): lay rate, strike,
+ *  resilience, foraging speed, load size. */
+const TRAITS = [
+  { lay: 1.0, atk: 1.0, def: 1.0, forage: 0.9, load: 1.0 }, // carpenter
+  { lay: 0.7, atk: 1.15, def: 1.0, forage: 1.0, load: 1.0 }, // bullet
+  { lay: 1.2, atk: 1.1, def: 1.1, forage: 1.0, load: 1.0 }, // fire
+  { lay: 1.15, atk: 0.9, def: 1.0, forage: 1.25, load: 1.35 }, // leafcutter
+  { lay: 0.9, atk: 1.0, def: 0.95, forage: 1.0, load: 1.0 }, // slave-maker
+];
+
+/** The researched counter-cycle: row beats column (1.15x kill rate).
+ *  fire>slave-maker>leafcutter>bullet>carpenter>fire. */
+const BEATS = [
+  [0, 0, 1, 0, 0], // carpenter > fire
+  [0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 1], // fire > slave-maker
+  [0, 1, 0, 0, 0], // leafcutter > bullet
+  [0, 0, 0, 1, 0], // slave-maker > leafcutter
+];
+
+export interface TechNode {
+  id: string;
+  name: string;
+  cost: number;
+  time: number;
+  desc: string;
+}
+
+export const TECH_NODES: TechNode[] = [
+  { id: 'trails', name: 'Pheromone trails', cost: 20, time: 30, desc: 'Foragers 25% faster' },
+  { id: 'broodcare', name: 'Brood care', cost: 25, time: 35, desc: 'Brood matures 25% faster' },
+  { id: 'mandibles', name: 'Heavy mandibles', cost: 30, time: 40, desc: 'Soldiers strike 30% harder' },
+  { id: 'cuticle', name: 'Thick cuticle', cost: 30, time: 40, desc: 'Soldiers take 25% less loss' },
+  { id: 'jelly', name: 'Royal jelly', cost: 35, time: 45, desc: 'Queen lays 40% faster' },
+  { id: 'granary', name: 'Granary', cost: 30, time: 40, desc: 'Foraging loads 50% heavier' },
+  { id: 'tunnels', name: 'Deep tunnels', cost: 25, time: 35, desc: 'Guards defend from further out' },
+  { id: 'alert', name: 'Alarm pheromones', cost: 20, time: 30, desc: 'Workers flee battles faster' },
+  { id: 'scent', name: 'Scent of war', cost: 25, time: 35, desc: 'Armies march 30% faster' },
+  { id: 'phero', name: 'Queen pheromones', cost: 30, time: 40, desc: 'Starvation kills half as fast' },
+];
 
 const TRAIN_COST = { worker: 2, soldier: 3 } as const;
 
@@ -182,6 +226,8 @@ export class Simulation {
         aiTimer: 2 + i,
         relations: [],
         aiDiploTimer: 8 + i * 3,
+        tech: {},
+        research: null,
       });
     }
     initRelations(this);
@@ -228,11 +274,24 @@ export class Simulation {
     const pop = c.workers + c.soldiers + c.brood;
     const doc = DOCTRINE[c.doctrine];
 
+    // Research progresses.
+    if (c.research !== null) {
+      c.research.left -= dt;
+      if (c.research.left <= 0) {
+        c.tech[c.research.id] = true;
+        const node = TECH_NODES.find((n) => n.id === c.research?.id);
+        c.research = null;
+        if (node !== undefined) {
+          this.emitEvent(c, `${node.name} complete.`, 'good');
+        }
+      }
+    }
+
     // Consumption (brood included: workers feed the larvae first).
     c.food -= (c.workers * EAT_WORKER + c.soldiers * EAT_SOLDIER + c.brood * EAT_BROOD) * dt;
     if (c.food <= 0) {
       c.food = 0;
-      c.workers = Math.max(0, c.workers - 0.4 * dt);
+      c.workers = Math.max(0, c.workers - 0.4 * dt * (c.tech.phero ? 0.5 : 1));
       c.queenHp -= 2 * dt;
     }
     if (c.food < 15 && !c.criticalFlagged) {
@@ -259,16 +318,17 @@ export class Simulation {
 
     // Queen lays while fed and there is chamber space.
     if (c.food > 20 && pop < POP_CAP) {
-      const sp = SPECIES[c.species]!;
+      const tr = TRAITS[c.species]!;
       const foodFactor = c.food < 50 ? c.food / 50 : 1;
-      const rate = 0.11 * sp.lay * doc.layMult * foodFactor;
+      const rate = 0.11 * tr.lay * doc.layMult * (c.tech.jelly ? 1.4 : 1) * foodFactor;
       const eggs = rate * dt;
       c.brood += eggs;
       c.food -= eggs * EGG_FOOD_COST;
       c.broodProgress += dt;
     }
     // Brood matures into castes (doctrine sets the share).
-    while (c.broodProgress >= BROOD_TIME && c.brood >= 1) {
+    const broodTime = BROOD_TIME * (c.tech.broodcare ? 0.75 : 1);
+    while (c.broodProgress >= broodTime && c.brood >= 1) {
       c.broodProgress -= BROOD_TIME;
       c.brood -= 1;
       const soldierTarget = (c.workers + c.soldiers) * (doc.soldierShare / (1 - doc.soldierShare));
@@ -357,7 +417,7 @@ export class Simulation {
         case 'guard': {
           // Defend the home mouth: charge the nearest enemy soldier in range.
           let target: Agent | null = null;
-          let bd = 0.12;
+          let bd = c.tech.tunnels ? 0.18 : 0.12;
           for (const o of this.colonies) {
             if (o.id === c.id || !o.alive) continue;
             for (const e of o.soldierAgents) {
@@ -383,7 +443,7 @@ export class Simulation {
           break;
         }
         case 'march': {
-          this.walkTo(sa, sa.tx, sa.tz, dt);
+          this.walkTo(sa, sa.tx, sa.tz, dt, c.tech.scent ? 1.3 : 1);
           if (sa.targetColony >= 0) {
             const t = this.colonies[sa.targetColony];
             if (t === undefined || !t.alive) {
@@ -479,6 +539,21 @@ export class Simulation {
           let lb = pairs * K_PAIR * dt;
           if (homeB) la *= HOME_BONUS;
           if (homeA) lb *= HOME_BONUS;
+          // Species strike/resilience, tech, and the counter-cycle.
+          const trA = TRAITS[A.species]!;
+          const trB = TRAITS[B.species]!;
+          la *=
+            trA.atk *
+            (BEATS[A.species]![B.species!] === 1 ? 1.15 : 1) *
+            (A.tech.mandibles ? 1.3 : 1) *
+            trB.def *
+            (B.tech.cuticle ? 0.75 : 1);
+          lb *=
+            trB.atk *
+            (BEATS[B.species]![A.species!] === 1 ? 1.15 : 1) *
+            (B.tech.mandibles ? 1.3 : 1) *
+            trA.def *
+            (A.tech.cuticle ? 0.75 : 1);
           losses.set(i, (losses.get(i) ?? 0) + la);
           losses.set(j, (losses.get(j) ?? 0) + lb);
         }
@@ -569,6 +644,22 @@ export class Simulation {
     if (c.soldiers < armyTarget && c.food > 15 && c.brood >= 1 && c.queue.soldier < 4) {
       this.train(c, 'soldier');
     }
+
+    // Research by doctrine priority.
+    if (c.research === null) {
+      const prio =
+        c.doctrine === 'war'
+          ? ['mandibles', 'cuticle', 'scent', 'tunnels']
+          : c.doctrine === 'hoard'
+            ? ['granary', 'trails', 'phero', 'cuticle']
+            : ['broodcare', 'jelly', 'trails', 'granary'];
+      for (const id of prio) {
+        if (c.tech[id] !== true) {
+          this.startResearch(c, id);
+          break;
+        }
+      }
+    }
     const army = c.soldiers;
     if (army < 6) return;
 
@@ -653,7 +744,7 @@ export class Simulation {
     // needs (else everyone overshoots the target and the shelf goes quiet).
     const eatRate =
       c.workers * EAT_WORKER + c.soldiers * EAT_SOLDIER + c.brood * EAT_BROOD;
-    const perAgent = LOAD / 12; // average round trip ~12 s
+    const perAgent = this.loadFor(c) / 12; // average round trip ~12 s
     const outTarget = Math.min(
       c.agents.length,
       Math.max(2, Math.ceil((eatRate / perAgent) * 1.6)),
@@ -663,7 +754,7 @@ export class Simulation {
 
     for (const a of c.agents) {
       // Workers flee battles (they are not combatants).
-      if (FORAGING_STATES.includes(a.state) && this.nearFight(a.x, a.z)) {
+      if (FORAGING_STATES.includes(a.state) && this.nearFight(a.x, a.z, c.tech.alert ? 0.12 : 0.09)) {
         a.state = 'flee';
         a.node = null;
         a.carrying = false;
@@ -702,7 +793,8 @@ export class Simulation {
             a.timer = 0.5;
             break;
           }
-          this.walkTo(a, n.x, n.z, dt);
+          const tr = TRAITS[c.species]!;
+          this.walkTo(a, n.x, n.z, dt, tr.forage * (c.tech.trails ? 1.25 : 1));
           if (Math.hypot(n.x - a.x, n.z - a.z) < 0.02) {
             a.state = 'harvest';
             a.timer = 1.2;
@@ -730,9 +822,10 @@ export class Simulation {
           a.timer -= dt;
           if (a.timer <= 0) {
             a.carrying = false;
+            const load = this.loadFor(c);
             const n = a.node;
-            if (n !== null && n.alive) n.stock = Math.max(0, n.stock - LOAD);
-            c.food += LOAD;
+            if (n !== null && n.alive) n.stock = Math.max(0, n.stock - load);
+            c.food += load;
             a.state = 'idle';
             a.timer = 0.4 + Math.random();
             a.node = null;
@@ -741,7 +834,7 @@ export class Simulation {
         }
         case 'flee': {
           const m = c.jar.mouth;
-          this.walkTo(a, m.x, m.z, dt, 1.6);
+          this.walkTo(a, m.x, m.z, dt, c.tech.alert ? 2.0 : 1.6);
           if (Math.hypot(m.x - a.x, m.z - a.z) < 0.04) {
             a.state = 'idle';
             a.timer = 0.5 + Math.random();
@@ -752,11 +845,26 @@ export class Simulation {
     }
   }
 
-  private nearFight(x: number, z: number): boolean {
+  private nearFight(x: number, z: number, radius: number): boolean {
     for (const v of this.fightSpots.values()) {
-      if (Math.hypot(v.x - x, v.z - z) < 0.09) return true;
+      if (Math.hypot(v.x - x, v.z - z) < radius) return true;
     }
     return false;
+  }
+
+  /** Food carried per foraging trip (species + granary). */
+  private loadFor(c: Colony): number {
+    return LOAD * (c.tech.granary ? 1.5 : 1) * TRAITS[c.species]!.load;
+  }
+
+  /** Queue a tech node (player or AI). */
+  startResearch(c: Colony, id: string): boolean {
+    const node = TECH_NODES.find((n) => n.id === id);
+    if (node === undefined || c.tech[id] === true || c.research !== null) return false;
+    if (c.food < node.cost) return false;
+    c.food -= node.cost;
+    c.research = { id, left: node.time };
+    return true;
   }
 
   private pickNode(a: Agent): FoodNode | null {

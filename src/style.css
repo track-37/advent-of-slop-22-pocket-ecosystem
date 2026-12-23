@@ -631,3 +631,64 @@ body {
   font-size: 12px;
   z-index: 5;
 }
+
+/* ------------------------------------------------- tech (brood tree) panel */
+
+.tech-panel {
+  width: 640px;
+  height: auto;
+  max-height: 80vh;
+  display: block;
+}
+
+.tech-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tech-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #4a3f2c;
+  border-radius: 7px;
+  background: #241d13;
+  color: #e8ddc8;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tech-card strong {
+  font-size: 12px;
+}
+
+.tech-card em {
+  font-size: 10px;
+  color: #9a8f78;
+}
+
+.tech-card.done {
+  border-color: #4a6a3a;
+  background: #1d2416;
+}
+
+.tech-card.done em {
+  color: #9ac080;
+}
+
+.tech-card.ing {
+  border-color: #6a5836;
+  background: #2a2318;
+}
+
+.tech-card.ing em {
+  color: #ffe9b8;
+}
+
+.tech-card.off {
+  opacity: 0.45;
+  cursor: default;
+}
