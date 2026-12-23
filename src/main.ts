@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
+import { Simulation } from './sim/sim';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
@@ -48,7 +49,9 @@ controls.update();
 // ---------------------------------------------------------------- world
 
 const world = buildWorld(scene);
-const swarm = createAntSwarm(scene, world.jars, 600);
+const swarm = createAntSwarm(scene, 600);
+const sim = new Simulation(scene, world.jars);
+sim.setSceneAdd((m) => scene.add(m));
 
 // ---------------------------------------------------------------- loop
 
@@ -60,7 +63,8 @@ function frame(): void {
   try {
     const dt = Math.min(clock.getDelta(), 0.05);
     simTime += dt;
-    swarm.update(dt, simTime);
+    sim.tick(dt);
+    swarm.sync(sim.agents(), simTime);
     world.updateDust(simTime);
     controls.update();
     renderer.render(scene, camera);
@@ -92,6 +96,7 @@ window.addEventListener('resize', () => {
   controls,
   swarm,
   jars: world.jars,
+  sim,
 };
 
 // ---------------------------------------------------------------- mobile warning

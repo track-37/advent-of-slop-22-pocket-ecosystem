@@ -1,14 +1,25 @@
-// Instanced ants: one merged <=350-tri geometry per variant, shader leg wiggle,
-// per-instance colour/scale, zero per-frame allocations (render spec §9c).
+// Instanced ants: one merged <=350-tri geometry, shader leg wiggle, per-instance
+// colour/scale, zero per-frame allocations (render spec §9c). Movement lives in
+// the simulation (src/sim/sim.ts); this file only renders agents.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COLONY_COLORS, type JarInfo } from './world';
+import { COLONY_COLORS } from './world';
 import { SHELF } from './world';
 
 /** Per-species size multipliers (carpenter, bullet, fire, leafcutter, slave-maker). */
 const SPECIES_SCALE = [1.5, 1.2, 0.85, 1.1, 0.9];
-const BASE_LENGTH = 0.0045; // metres per geometry unit -> ~5 mm ants
+const BASE_LENGTH = 0.008; // metres per geometry unit -> ~9-12 mm on screen
+
+/** What the renderer needs from a sim agent each frame. */
+export interface RenderAgent {
+  colony: number;
+  x: number;
+  z: number;
+  heading: number;
+  scale: number;
+  carrying: boolean;
+}
 
 function withPhase(geo: THREE.BufferGeometry, phase: number): THREE.BufferGeometry {
   const pos = geo.attributes.position;
@@ -76,37 +87,12 @@ function buildAntGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-interface Ant {
-  x: number;
-  z: number;
-  heading: number;
-  speed: number;
-  scale: number;
-  colony: number;
-  tx: number;
-  tz: number;
-}
-
 export interface AntSwarm {
   mesh: THREE.InstancedMesh;
-  update: (dt: number, t: number) => void;
-  count: number;
+  sync: (agents: RenderAgent[], t: number) => void;
 }
 
-function pickTarget(jars: JarInfo[], colony: number): [number, number] {
-  // Half the time head somewhere near the ant's own jar mouth, half anywhere.
-  if (Math.random() < 0.5) {
-    const jar = jars[colony];
-    if (jar !== undefined) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 0.09 + Math.random() * 0.1;
-      return [jar.mouth.x + Math.cos(a) * r, jar.mouth.z + Math.sin(a) * r];
-    }
-  }
-  return [(Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 0.34];
-}
-
-export function createAntSwarm(scene: THREE.Scene, jars: JarInfo[], count = 600): AntSwarm {
+export function createAntSwarm(scene: THREE.Scene, maxCount: number): AntSwarm {
   const geo = buildAntGeometry();
   const uTime = { value: 0 };
 
@@ -130,42 +116,14 @@ export function createAntSwarm(scene: THREE.Scene, jars: JarInfo[], count = 600)
     );
   };
 
-  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; // stale bounding sphere pitfall (render spec §4.5)
   mesh.matrixAutoUpdate = false;
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-
-  const ants: Ant[] = [];
-  const color = new THREE.Color();
-  for (let i = 0; i < count; i++) {
-    // Spawn clustered near a random jar mouth (colony territory), some rovers.
-    const colony = i % jars.length;
-    const jar = jars[colony]!;
-    const a = Math.random() * Math.PI * 2;
-    const r = 0.05 + Math.random() * 0.16;
-    const x = THREE.MathUtils.clamp(jar.mouth.x + Math.cos(a) * r, -0.72, 0.72);
-    const z = THREE.MathUtils.clamp(jar.mouth.z + Math.sin(a) * r, -0.17, 0.18);
-    const [tx, tz] = pickTarget(jars, colony);
-    ants.push({
-      x,
-      z,
-      heading: Math.random() * Math.PI * 2,
-      speed: 0.015 + Math.random() * 0.02,
-      scale:
-        BASE_LENGTH *
-        (SPECIES_SCALE[colony] ?? 1) *
-        (0.9 + Math.random() * 0.2),
-      colony,
-      tx,
-      tz,
-    });
-    const tint = COLONY_COLORS[colony] ?? 0x8b3a2e;
-    color.setHex(tint).multiplyScalar(0.85 + Math.random() * 0.3);
-    mesh.setColorAt(i, color);
-  }
-  if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+  // Pre-allocate instance colours so setColorAt has a buffer.
+  mesh.setColorAt(0, new THREE.Color(0xffffff));
 
   // Preallocated temps: zero per-frame allocations.
   const m = new THREE.Matrix4();
@@ -173,53 +131,34 @@ export function createAntSwarm(scene: THREE.Scene, jars: JarInfo[], count = 600)
   const up = new THREE.Vector3(0, 1, 0);
   const pos = new THREE.Vector3();
   const scl = new THREE.Vector3();
+  const color = new THREE.Color();
+  const loadColor = new THREE.Color(0xe8dcc0);
 
-  function update(dt: number, t: number): void {
+  function sync(agents: RenderAgent[], t: number): void {
     uTime.value = t;
-    for (let i = 0; i < ants.length; i++) {
-      const ant = ants[i]!;
-      // Steer toward target.
-      const dx = ant.tx - ant.x;
-      const dz = ant.tz - ant.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 0.02) {
-        const [nx, nz] = pickTarget(jars, ant.colony);
-        ant.tx = nx;
-        ant.tz = nz;
-      } else {
-        const desired = Math.atan2(dx, dz);
-        let diff = desired - ant.heading;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        ant.heading += THREE.MathUtils.clamp(diff, -1, 1) * Math.min(1, dt * 4);
-      }
-      ant.x += Math.sin(ant.heading) * ant.speed * dt;
-      ant.z += Math.cos(ant.heading) * ant.speed * dt;
-
-      // Keep on the shelf board; nudge away from upright jar footprints.
-      ant.x = THREE.MathUtils.clamp(ant.x, -0.72, 0.72);
-      ant.z = THREE.MathUtils.clamp(ant.z, -0.17, 0.18);
-      for (const jar of jars) {
-        if (jar.state === 'fallen') continue;
-        const jx = ant.x - jar.mouth.x;
-        const jz = ant.z - jar.mouth.z;
-        const d = Math.hypot(jx, jz);
-        const minD = 0.082;
-        if (d < minD && d > 1e-5) {
-          ant.x = jar.mouth.x + (jx / d) * minD;
-          ant.z = jar.mouth.z + (jz / d) * minD;
-        }
-      }
-
-      pos.set(ant.x, SHELF.boardY + 0.0006, ant.z);
-      q.setFromAxisAngle(up, ant.heading);
-      scl.setScalar(ant.scale);
+    const n = Math.min(agents.length, maxCount);
+    for (let i = 0; i < n; i++) {
+      const a = agents[i]!;
+      const scale =
+        BASE_LENGTH *
+        (SPECIES_SCALE[a.colony] ?? 1) *
+        a.scale *
+        (a.carrying ? 1.15 : 1);
+      pos.set(a.x, SHELF.boardY + 0.0006, a.z);
+      q.setFromAxisAngle(up, a.heading);
+      scl.setScalar(scale);
       m.compose(pos, q, scl);
       mesh.setMatrixAt(i, m);
+      const tint = COLONY_COLORS[a.colony] ?? 0x8b3a2e;
+      color.setHex(tint);
+      if (a.carrying) color.lerp(loadColor, 0.35); // load reads pale
+      mesh.setColorAt(i, color);
     }
+    mesh.count = n;
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
   }
 
   scene.add(mesh);
-  return { mesh, update, count };
+  return { mesh, sync };
 }

@@ -126,6 +126,11 @@ function buildJar(
   if (state === 'cracked') group.add(makeCrack());
 
   const mouth = new THREE.Vector3(x, SHELF.boardY + JAR_HEIGHT, z);
+  if (state !== 'fallen') {
+    // Upright jars: the colony enters at the base (crack / tube gap), not the
+    // lid — so the milling entrance reads on the shelf.
+    mouth.set(x, SHELF.boardY + 0.004, z + JAR_RADIUS * 0.9);
+  }
   if (state === 'lidded' || state === 'lidAskew' || state === 'cracked') {
     const lid = makeLid(rust);
     lid.position.y = JAR_HEIGHT;
@@ -320,29 +325,8 @@ function buildClutter(scene: THREE.Scene): void {
   tin.castShadow = true;
   scene.add(tin);
 
-  // --- battlefield board: sugar pile, crumbs, cobweb corners
-  const sugar = new THREE.Mesh(
-    new THREE.SphereGeometry(0.035, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.95 }),
-  );
-  sugar.scale.y = 0.45;
-  sugar.position.set(0.12, boardY, 0.14);
-  sugar.castShadow = true;
-  scene.add(sugar);
-  const crumbMat = new THREE.MeshStandardMaterial({ color: 0xc8a878, roughness: 0.9 });
-  const crumbGeo = new THREE.TetrahedronGeometry(0.006);
-  for (let i = 0; i < 10; i++) {
-    const crumb = new THREE.Mesh(crumbGeo, crumbMat);
-    const a = i * 2.4;
-    crumb.position.set(
-      0.12 + Math.cos(a) * (0.05 + (i % 4) * 0.02),
-      boardY + 0.003,
-      0.14 + Math.sin(a) * (0.04 + (i % 3) * 0.018),
-    );
-    crumb.rotation.set(i, i * 2, i * 3);
-    scene.add(crumb);
-  }
-
+  // --- battlefield board: food nodes are sim-owned (see createFoodNodeMesh);
+  // cobwebs stay as static dressing.
   const web = cobwebMaterial();
   const webGeo = new THREE.PlaneGeometry(0.16, 0.16);
   const web1 = new THREE.Mesh(webGeo, web);
@@ -354,6 +338,67 @@ function buildClutter(scene: THREE.Scene): void {
   web2.scale.x = -1;
   web2.position.set(width / 2 - 0.08, boardY + 0.18, -depth / 2 + 0.02);
   scene.add(web2);
+}
+
+/** Visual for a sim-owned food node; the sim scales the group as it depletes. */
+export function createFoodNodeMesh(
+  kind: 'sugar' | 'crumbs' | 'spider' | 'seeds',
+): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === 'sugar') {
+    const pile = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.95 }),
+    );
+    pile.scale.y = 0.45;
+    pile.castShadow = true;
+    g.add(pile);
+  } else if (kind === 'crumbs') {
+    const mat = new THREE.MeshStandardMaterial({ color: 0xc8a878, roughness: 0.9 });
+    const geo = new THREE.TetrahedronGeometry(0.006);
+    for (let i = 0; i < 9; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      const a = i * 2.4;
+      m.position.set(Math.cos(a) * (0.015 + (i % 4) * 0.012), 0.003, Math.sin(a) * (0.012 + (i % 3) * 0.012));
+      m.rotation.set(i, i * 2, i * 3);
+      g.add(m);
+    }
+  } else if (kind === 'spider') {
+    // A dead spider: dark body + eight thin legs, the protein prize.
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.7 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), mat);
+    body.scale.set(1.2, 0.8, 1.4);
+    body.position.y = 0.01;
+    body.castShadow = true;
+    g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), mat);
+    head.position.set(0, 0.009, 0.02);
+    g.add(head);
+    const legGeo = new THREE.BoxGeometry(0.026, 0.002, 0.002);
+    for (let i = 0; i < 8; i++) {
+      const leg = new THREE.Mesh(legGeo, mat);
+      const side = i < 4 ? 1 : -1;
+      const a = 0.4 + (i % 4) * 0.5;
+      leg.position.set(side * 0.014, 0.006, -0.01 + (i % 4) * 0.008);
+      leg.rotation.y = side * a;
+      leg.rotation.z = side * -0.5;
+      g.add(leg);
+    }
+  } else {
+    // Seeds: a scattered pile of tan ellipsoids.
+    const mat = new THREE.MeshStandardMaterial({ color: 0xb99a5a, roughness: 0.85 });
+    const geo = new THREE.SphereGeometry(0.005, 6, 5);
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      const a = i * 2.39996;
+      const r = 0.008 + (i % 5) * 0.008;
+      m.position.set(Math.cos(a) * r, 0.004, Math.sin(a) * r);
+      m.scale.set(1, 0.7, 1.4);
+      m.rotation.y = a;
+      g.add(m);
+    }
+  }
+  return g;
 }
 
 function buildLights(scene: THREE.Scene): void {
