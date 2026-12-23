@@ -89,7 +89,7 @@ function buildAntGeometry(): THREE.BufferGeometry {
 
 export interface AntSwarm {
   mesh: THREE.InstancedMesh;
-  sync: (agents: RenderAgent[], t: number) => void;
+  sync: (agents: RenderAgent[], t: number, selected?: Set<RenderAgent>) => void;
 }
 
 export function createAntSwarm(scene: THREE.Scene, maxCount: number): AntSwarm {
@@ -133,8 +133,9 @@ export function createAntSwarm(scene: THREE.Scene, maxCount: number): AntSwarm {
   const scl = new THREE.Vector3();
   const color = new THREE.Color();
   const loadColor = new THREE.Color(0xe8dcc0);
+  const white = new THREE.Color(0xffffff);
 
-  function sync(agents: RenderAgent[], t: number): void {
+  function sync(agents: RenderAgent[], t: number, selected?: Set<RenderAgent>): void {
     uTime.value = t;
     const n = Math.min(agents.length, maxCount);
     for (let i = 0; i < n; i++) {
@@ -152,6 +153,7 @@ export function createAntSwarm(scene: THREE.Scene, maxCount: number): AntSwarm {
       const tint = COLONY_COLORS[a.colony] ?? 0x8b3a2e;
       color.setHex(tint);
       if (a.carrying) color.lerp(loadColor, 0.35); // load reads pale
+      if (selected !== undefined && selected.has(a)) color.lerp(white, 0.65);
       mesh.setColorAt(i, color);
     }
     mesh.count = n;

@@ -23,7 +23,6 @@ const EAT_WORKER = 0.0012; // food per worker per second
 const EAT_SOLDIER = 0.002;
 const EAT_BROOD = 0.004; // larvae eat: foraging primarily feeds the brood
 const LOAD = 0.2; // food per foraging trip (light loads -> many trips -> busy shelf)
-const FORAGE_TARGET = 40; // workers stop foraging above this stock
 const SOLDIER_SHARE = 0.15;
 const AGENT_CAP = 120; // rendered foragers per colony
 const WORKER_SPEED = 0.035;
@@ -68,7 +67,28 @@ export interface Colony {
   queenHp: number;
   alive: boolean;
   agents: Agent[];
+  // Round 3 command layer:
+  player: boolean;
+  doctrine: 'grow' | 'war' | 'hoard';
+  queue: { worker: number; soldier: number };
+  netRate: number; // food per second, smoothed
+  lastFood: number;
+  criticalFlagged: boolean;
 }
+
+export interface SimEvent {
+  t: number;
+  text: string;
+  kind: 'bad' | 'good' | 'info';
+}
+
+const TRAIN_COST = { worker: 2, soldier: 4 } as const;
+
+const DOCTRINE = {
+  grow: { soldierShare: 0.05, layMult: 1.3, forageTarget: 30 },
+  war: { soldierShare: 0.4, layMult: 0.8, forageTarget: 40 },
+  hoard: { soldierShare: 0.15, layMult: 1.0, forageTarget: 70 },
+} as const;
 
 let nodeId = 0;
 
@@ -82,6 +102,8 @@ export class Simulation {
   colonies: Colony[] = [];
   nodes: FoodNode[] = [];
   time = 0;
+  events: SimEvent[] = [];
+  playerColony: number | null = null;
   private trickleTimer = 0;
   private initialStock = 0;
 
@@ -100,6 +122,12 @@ export class Simulation {
         queenHp: 100,
         alive: true,
         agents: [],
+        player: false,
+        doctrine: 'grow',
+        queue: { worker: 0, soldier: 0 },
+        netRate: 0,
+        lastFood: 30,
+        criticalFlagged: false,
       });
     }
     this.nodes.push(
@@ -133,6 +161,7 @@ export class Simulation {
   private tickColony(c: Colony, dt: number): void {
     if (!c.alive) return;
     const pop = c.workers + c.soldiers + c.brood;
+    const doc = DOCTRINE[c.doctrine];
 
     // Consumption (brood included: workers feed the larvae first).
     c.food -= (c.workers * EAT_WORKER + c.soldiers * EAT_SOLDIER + c.brood * EAT_BROOD) * dt;
@@ -141,22 +170,43 @@ export class Simulation {
       c.workers = Math.max(0, c.workers - 0.4 * dt);
       c.queenHp -= 2 * dt;
     }
+    if (c.food < 15 && !c.criticalFlagged) {
+      c.criticalFlagged = true;
+      this.emit(c, c.player ? 'Your food stores are critical.' : `Colony ${c.id} is starving.`, 'bad');
+    }
+    if (c.food > 25) c.criticalFlagged = false;
+
+    // Smoothed net rate for the HUD arrow.
+    const inst = (c.food - c.lastFood) / Math.max(dt, 1e-4);
+    c.netRate += (inst - c.netRate) * Math.min(1, dt * 1.5);
+    c.lastFood = c.food;
+
+    // Training queues convert brood into castes for food.
+    for (const caste of ['worker', 'soldier'] as const) {
+      while (c.queue[caste] > 0 && c.brood >= 1 && c.food >= TRAIN_COST[caste]) {
+        c.queue[caste] -= 1;
+        c.brood -= 1;
+        c.food -= TRAIN_COST[caste];
+        if (caste === 'worker') c.workers += 1;
+        else c.soldiers += 1;
+      }
+    }
 
     // Queen lays while fed and there is chamber space.
     if (c.food > 20 && pop < POP_CAP) {
       const sp = SPECIES[c.species]!;
       const foodFactor = c.food < 50 ? c.food / 50 : 1;
-      const rate = 0.06 * sp.lay * foodFactor;
+      const rate = 0.06 * sp.lay * doc.layMult * foodFactor;
       const eggs = rate * dt;
       c.brood += eggs;
       c.food -= eggs * EGG_FOOD_COST;
       c.broodProgress += dt;
     }
-    // Brood matures into castes.
+    // Brood matures into castes (doctrine sets the share).
     while (c.broodProgress >= BROOD_TIME && c.brood >= 1) {
       c.broodProgress -= BROOD_TIME;
       c.brood -= 1;
-      const soldierTarget = (c.workers + c.soldiers) * (SOLDIER_SHARE / (1 - SOLDIER_SHARE));
+      const soldierTarget = (c.workers + c.soldiers) * (doc.soldierShare / (1 - doc.soldierShare));
       if (c.soldiers < soldierTarget && Math.random() < 0.5) c.soldiers += 1;
       else c.workers += 1;
     }
@@ -165,10 +215,21 @@ export class Simulation {
     if (c.queenHp <= 0 || c.workers + c.soldiers + c.brood < 1) {
       c.alive = false;
       for (const a of c.agents) a.state = 'idle';
+      this.emit(c, c.player ? 'Your colony has fallen.' : `Colony ${c.id} (${SPECIES[c.species]!.name}) is eliminated.`, 'bad');
     }
 
     this.syncAgents(c);
     this.tickAgents(c, dt);
+  }
+
+  /** Queue caste training (player command). */
+  train(c: Colony, caste: 'worker' | 'soldier'): void {
+    if (c.alive && c.queue[caste] < 10) c.queue[caste] += 1;
+  }
+
+  private emit(c: Colony, text: string, kind: SimEvent['kind']): void {
+    this.events.push({ t: this.time, text, kind });
+    if (this.events.length > 40) this.events.shift();
   }
 
   /** Keep the rendered agent pool in step with the worker count. */
@@ -193,7 +254,7 @@ export class Simulation {
   }
 
   private tickAgents(c: Colony, dt: number): void {
-    const foraging = c.alive && c.food < FORAGE_TARGET;
+    const foraging = c.alive && c.food < DOCTRINE[c.doctrine].forageTarget;
     // Demand-limited foraging: only as many ants out as the colony's appetite
     // needs (else everyone overshoots the target and the shelf goes quiet).
     const eatRate =
@@ -332,6 +393,7 @@ export class Simulation {
       if (n.stock <= 0) {
         n.alive = false;
         n.mesh.visible = false;
+        this.emit(this.colonies[0]!, `A food source ran dry (${n.kind}).`, 'info');
         continue;
       }
       const frac = n.stock / n.maxStock;

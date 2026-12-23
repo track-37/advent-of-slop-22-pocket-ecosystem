@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld } from './scene/world';
 import { createAntSwarm } from './scene/ants';
-import { Simulation } from './sim/sim';
+import { Simulation, type Colony } from './sim/sim';
+import { Hud } from './ui/hud';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
@@ -44,6 +45,12 @@ controls.minDistance = 0.5;
 controls.maxDistance = 3.2;
 controls.minPolarAngle = 0.45;
 controls.maxPolarAngle = 1.32; // keep the 3/4 diorama read
+// RTS mouse convention: left-drag is the selection box, right-drag orbits,
+// middle pans (wheel zooms). Without this the box-select also orbits.
+controls.mouseButtons = {
+  MIDDLE: THREE.MOUSE.PAN,
+  RIGHT: THREE.MOUSE.ROTATE,
+};
 controls.update();
 
 // ---------------------------------------------------------------- world
@@ -52,6 +59,38 @@ const world = buildWorld(scene);
 const swarm = createAntSwarm(scene, 600);
 const sim = new Simulation(scene, world.jars);
 sim.setSceneAdd((m) => scene.add(m));
+
+// ---------------------------------------------------------------- HUD + speed
+
+let speed = 1;
+let paused = false;
+const playerColony = (): Colony | undefined =>
+  sim.playerColony === null ? undefined : sim.colonies[sim.playerColony];
+
+const hud = new Hud(app, sim, camera, renderer.domElement, {
+  onTrain: (caste) => {
+    const c = playerColony();
+    if (c !== undefined) sim.train(c, caste);
+  },
+  onDoctrine: (d) => {
+    const c = playerColony();
+    if (c !== undefined) c.doctrine = d;
+  },
+  onSpeed: (s) => {
+    if (s === 0) {
+      paused = true;
+    } else {
+      paused = false;
+      speed = s;
+    }
+  },
+  onPickColony: (id) => {
+    sim.playerColony = id;
+    const c = sim.colonies[id];
+    if (c !== undefined) c.player = true;
+  },
+  getSpeed: () => speed,
+});
 
 // ---------------------------------------------------------------- loop
 
@@ -62,9 +101,11 @@ let shadowsBaked = false;
 function frame(): void {
   try {
     const dt = Math.min(clock.getDelta(), 0.05);
-    simTime += dt;
-    sim.tick(dt);
-    swarm.sync(sim.agents(), simTime);
+    const simDt = paused ? 0 : dt * speed;
+    simTime += simDt;
+    if (simDt > 0) sim.tick(simDt);
+    swarm.sync(sim.agents(), simTime, hud.selected);
+    hud.update(sim, dt);
     world.updateDust(simTime);
     controls.update();
     renderer.render(scene, camera);
@@ -97,6 +138,7 @@ window.addEventListener('resize', () => {
   swarm,
   jars: world.jars,
   sim,
+  hud,
 };
 
 // ---------------------------------------------------------------- mobile warning
