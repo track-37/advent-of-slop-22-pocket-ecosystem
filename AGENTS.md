@@ -59,3 +59,91 @@ A push made before that fails in the "Publish" workflow: run it again (`gh run r
 
 To be listed on the calendar, the repository is public and belongs to the person's own account, not an
 organization. They submit the address of the page and of the repository on the day's page.
+
+---
+
+# Day 22 — Pocket ecosystem (the plan, approved 2026-12-22)
+
+Door task: "Simulate a tiny world where you set the rules and watch what survives. What could
+possibly go extinct?" → a hard-coded 5-colony survival war; the player is one colony; extinction
+is the only exit. Campaign only — the rules of how ants work are hard-coded, not sandbox sliders.
+
+## The game in one paragraph
+
+Five ant colonies live in 1-gallon mason jars full of soil on a dusty, multi-layered basement
+storage shelf. Food is scattered, finite and dwindling. You command one colony — forage, breed,
+research, scheme — through alliances, bribes, espionage and all-out war until one colony is left
+breathing. Real-time RTS macro with deep politics, visible battles, and a 3/4 diorama view of the
+jars you can peer into.
+
+## The setting
+
+- **Jars:** 1-gallon mason jars, full of soil, the colony's tunnels running throughout. Some have
+  cracked sides (ants go in and out), some have rusted lids, one fell over and its lid popped off.
+  Jar state = access/chokepoints.
+- **Shelf:** the battleground. A storage shelf, semi-full but not packed: books, post-it notes, a
+  Rubik's cube, sugar, an old coke bottle, a dirty plate, cobwebs, etc. Food sources (crumbs,
+  spilled sugar, a dead spider…) sit on and around it, deplete as harvested, trickle in very slowly.
+- **Camera:** 3/4 diorama, orbit/zoom. Jars read as ant farms: soil cross-section with the tunnel
+  network visible through the glass (tunnel graph through the soil volume, chambers as nodes).
+
+## The five colonies (species roster — user-picked 3, agent-picked 2)
+
+| Species | Role |
+|---|---|
+| Carpenter ant | Tanky excavator, big colonies, strong soldiers |
+| Bullet ant | Elite warriors, painful sting, slow to breed |
+| Fire ant | Swarm aggression, sting DoT, costly |
+| Leafcutter ant | Economy specialist, fungus farming, chunks up leaves |
+| Slave-maker ant | Brood thief; snowballs when winning, collapses when losing |
+
+Balance is rock-paper-scissors-ish, verified by headless probe sims (no dominant strategy).
+
+## Core systems (user-approved)
+
+- **Control:** RTS macro — train castes, assign workers (forage/tend/dig/guard), queue research,
+  select + command armies. Light micro only.
+- **Time:** pause / 0.5× / 1× / 2× / 4×.
+- **Economy:** workers forage depleting sources; food → colony; brood chambers → castes.
+- **Combat:** visible real-time battles on the shelf; caste composition + upgrades decide; queen
+  lost = colony dissolved. **Win: last colony standing.**
+- **Diplomacy (deep intrigue):** non-aggression pacts, trade, tribute/bribes, joint-war proposals,
+  hostage larvae, reputation with betrayal costs. **Spies are essential:** observe (see colony
+  state), sow discord (lower their opinion of a target), poison queen (slow assassination), forge
+  trails (fake a pheromone message). AI colonies use a political opinion/stance model incl.
+  balance-of-power coalitions against the leader.
+- **Tech:** small brood tree (~10 nodes): worker efficiency, soldier caste, tunnel digging,
+  pheromone trails, royal jelly, thick cuticle, …
+- **Tone:** scientific political-war game. The professor barely features — he just exists in his
+  basement. Scraps of paper (his notes, jar labels, found papers) fill in the story Portal-graffiti
+  style: diegetic, optional to read.
+- **Persistence:** long sim (20–60 min), localStorage autosave + an "autosaved" indicator note.
+- **Tutorial:** optional, in a Help menu — single sentences telling you where everything is and
+  what it does.
+- **Platform:** desktop only, 500–1500 instanced ants; mobile gets a "please play on desktop"
+  warning overlay.
+
+## Phase 0 — research sub-agents (in flight)
+
+Five parallel sub-agents writing `research/day22-*.md` (cited sources, ending in actionable
+specs): ants (myrmecology), politics (political + game theory), rts (AoE2 design),
+render (three.js realism), ui (UI/UX + sound).
+
+## Build rounds (each: build → headless verify → commit → push → CI green)
+
+| Round | What lands |
+|---|---|
+| 1 | Scaffold: index.html title/og/badge; render core — shelf, jars, wood/glass/metal/soil materials, lighting, camera; ~500 instanced ants (instancing proof) |
+| 2 | Colony sim: tunnel graph, brood/food chambers, worker forage AI, depleting sources, queen laying, caste training |
+| 3 | RTS control: selection, job assignment, army commands, HUD, time controls |
+| 4 | Combat: real-time shelf battles, soldiers, chokepoints, elimination |
+| 5 | Diplomacy + AI: treaties, reputation, tribute, spies, political AI, coalitions |
+| 6 | Tech tree + species balance via headless probe sims |
+| 7 | Story scraps, tutorial/help menu, autosave, mobile warning |
+| 8 | Art pass: preview.png 1200×630, README (sources + tokens), polish, submit |
+
+## Verification discipline
+
+- Balance is probe-driven: headless sims with scripted players (turtler / warmonger / diplomat)
+  before any "it's balanced" claim.
+- Screenshots of every visual change; `pnpm build` before every push; push every round.
