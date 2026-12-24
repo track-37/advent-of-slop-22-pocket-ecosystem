@@ -106,6 +106,10 @@ export class HelpPanel {
     };
     if (this.tab === 'basics') {
       p('Top bar: food, brood, population, queen, speed.');
+      p('Brood = eggs, larvae and pupae maturing into workers and soldiers.');
+      p('Doctrine: Grow breeds fast with few soldiers; War arms 40% of brood; Hoard keeps full larders.');
+      p('Right-click food to assign workers there until the source empties; right-click shelf to move them.');
+      p('Colony strip: the five colonies and their standing with you.');
       p('Colony strip: the five colonies and their standing with you.');
       p('Command card: train castes, set doctrine, open the brood tree.');
       p('Seat map: the whole shelf on graph paper.');
@@ -132,6 +136,7 @@ export class HelpPanel {
         ['U', 'this help'],
         ['F', 'retreat army'],
         ['Space', 'pause'],
+        ['Home', 'recenter on your colony'],
         ['1-4', 'speed 0.5x-4x'],
       ];
       for (const [k, v] of table) {

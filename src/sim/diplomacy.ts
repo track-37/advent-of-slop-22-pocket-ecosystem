@@ -57,6 +57,15 @@ function xeno(i: number, j: number): number {
   return 0;
 }
 
+/** Success/detection for a mission against a relation (counter-intel applied). */
+export function missionStats(r: Relation, id: Mission): { success: number; detect: number } {
+  const info = MISSION_INFO[id];
+  return {
+    success: Math.max(0.05, info.success - r.counterIntel * 0.05),
+    detect: Math.min(0.9, info.detect + r.counterIntel * 0.1),
+  };
+}
+
 let offerId = 0;
 
 export function rel(sim: Simulation, i: number, j: number): Relation {

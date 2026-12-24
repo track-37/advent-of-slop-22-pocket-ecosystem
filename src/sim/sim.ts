@@ -81,6 +81,7 @@ export interface Agent {
   tx: number;
   tz: number;
   targetColony: number; // -1 = none
+  home: FoodNode | null; // persistent gather assignment (player order)
 }
 
 export interface Colony {
@@ -382,6 +383,7 @@ export class Simulation {
         tx: 0,
         tz: 0,
         targetColony: -1,
+        home: null,
       });
     }
     if (c.agents.length > want) c.agents.length = want;
@@ -407,6 +409,7 @@ export class Simulation {
         tx: m.x,
         tz: m.z,
         targetColony: -1,
+        home: null,
       });
     }
     if (c.soldierAgents.length > want) c.soldierAgents.length = want;
@@ -772,6 +775,18 @@ export class Simulation {
             a.x += Math.sin(a.heading) * a.speed * 0.3 * dt;
             a.z += Math.cos(a.heading) * a.speed * 0.3 * dt;
           }
+          // Persistent assignment: keep shuttling to the ordered source
+          // (bypasses the appetite gate) until it empties or is re-ordered.
+          // The node must be re-set here too, or 'out' bounces straight back.
+          if (a.home !== null) {
+            if (a.home.alive && a.home.stock > 0) {
+              a.node = a.home;
+              a.state = 'out';
+              outCount++;
+              break;
+            }
+            a.home = null;
+          }
           // Wait at the mouth; go out when the colony wants food and we are
           // under the foraging share.
           a.timer -= dt;
@@ -872,8 +887,10 @@ export class Simulation {
       if (a.carrying) continue; // let them finish the load in hand
       if (node !== null) {
         a.node = node;
+        a.home = node; // persistent until the source empties or is re-ordered
         a.state = 'out';
       } else {
+        a.home = null;
         a.tx = x;
         a.tz = z;
         a.state = 'goto';
@@ -953,6 +970,10 @@ export class Simulation {
       if (n.stock <= 0) {
         n.alive = false;
         n.mesh.visible = false;
+        for (const c of this.colonies) {
+          for (const a of c.agents) if (a.home === n) a.home = null;
+          for (const a of c.soldierAgents) if (a.home === n) a.home = null;
+        }
         this.emitEvent(this.colonies[0]!, `A food source ran dry (${n.kind}).`, 'info');
         continue;
       }

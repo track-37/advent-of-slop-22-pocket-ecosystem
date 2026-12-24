@@ -80,6 +80,16 @@ const scraps = buildScrapMeshes(scene);
 const reader = new ScrapReader(app);
 const help = new HelpPanel(app, sim);
 
+/** Frame the player's own jar: orbit target + a comfortable front-3/4 distance. */
+function focusColony(): void {
+  const c = playerColony();
+  if (c === undefined) return;
+  const p = c.jar.group.position;
+  controls.target.set(p.x, 0.1, p.z);
+  camera.position.set(p.x, 0.52, p.z + 0.85);
+  controls.update();
+}
+
 const hud = new Hud(app, sim, camera, renderer.domElement, {
   onTrain: (caste) => {
     const c = playerColony();
@@ -101,10 +111,13 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
     sim.playerColony = id;
     const c = sim.colonies[id];
     if (c !== undefined) c.player = true;
+    focusColony();
     if (!tourDone()) startTour(sim);
   },
   getSpeed: () => speed,
   onCommand: (x, z) => {
+    const w = window as unknown as { cmdCount?: number };
+    w.cmdCount = (w.cmdCount ?? 0) + 1;
     const c = playerColony();
     if (c === undefined || !c.alive) return;
     const workers: Agent[] = [];
@@ -141,6 +154,7 @@ const hud = new Hud(app, sim, camera, renderer.domElement, {
   },
   onOpenHelp: () => help.toggle(),
   onToggleMute: () => audio.toggleMute(),
+  onHome: () => focusColony(),
 }, scraps);
 
 // Audio starts on the first gesture (autoplay policy), then follows the sim.
@@ -297,6 +311,9 @@ window.addEventListener('resize', () => {
   save: () => saveGame(sim),
   audio,
   project: (x: number, z: number) => {
+    // matrixWorldInverse only refreshes inside render(); update it here or
+    // projections between frames come back stale (off-screen clicks).
+    camera.updateMatrixWorld();
     const v = new THREE.Vector3(x, 0, z).project(camera);
     return {
       x: (v.x * 0.5 + 0.5) * window.innerWidth,

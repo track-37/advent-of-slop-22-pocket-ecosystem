@@ -6,6 +6,7 @@
 import {
   propose,
   espionage,
+  missionStats,
   rel,
   type Mission,
   type Relation,
@@ -35,6 +36,13 @@ export class DiplomaticPanel {
   private tab: 'diplo' | 'spy' = 'diplo';
   private timer: number | null = null;
   private tribute = 20;
+  private renders = 0;
+  private lastSig = '';
+
+  /** Rebuild count (debug/probe hook). */
+  get renderCount(): number {
+    return this.renders;
+  }
 
   constructor(root: HTMLElement, sim: Simulation) {
     this.root = root;
@@ -63,8 +71,8 @@ export class DiplomaticPanel {
     const pid = this.sim.playerColony ?? 0;
     this.selected = focus ?? (pid === 0 ? 1 : 0);
     this.el.style.display = '';
-    this.render();
-    if (this.timer === null) this.timer = window.setInterval(() => this.render(), 500);
+    this.render(true);
+    if (this.timer === null) this.timer = window.setInterval(() => this.render(false), 500);
   }
 
   close(): void {
@@ -84,11 +92,31 @@ export class DiplomaticPanel {
     else this.open(focus);
   }
 
+  private signature(): string {
+    const sim = this.sim;
+    const parts: string[] = [this.tab, String(this.selected), String(this.tribute)];
+    for (const c of sim.colonies) {
+      for (const r of c.relations) {
+        parts.push(
+          `${Math.round(r.opinion)}${r.treaty}${r.war ? 'w' : ''}${Math.round(r.debt)}${r.hostage ? 'h' : ''}${Math.ceil(r.spyCooldown)}${r.observedAt >= 0 ? Math.floor(sim.time - r.observedAt) : ''}`,
+        );
+      }
+    }
+    parts.push(String(sim.offers.length), sim.offers.map((o) => o.id).join(','));
+    return parts.join('|');
+  }
+
   private me() {
     return this.sim.colonies[this.sim.playerColony ?? 0]!;
   }
 
-  private render(): void {
+  private render(force = false): void {
+    // Dirty-signature gate: the 500 ms timer only rebuilds when something on
+    // screen actually changed (the blind rebuild made tab clicks feel laggy).
+    const sig = this.signature();
+    if (!force && sig === this.lastSig) return;
+    this.lastSig = sig;
+    this.renders++;
     const sim = this.sim;
     const me = this.me();
     if (me === undefined) return;
@@ -131,7 +159,7 @@ export class DiplomaticPanel {
       }
       row.addEventListener('click', () => {
         this.selected = c.id;
-        this.render();
+        this.render(true);
       });
       this.listEl.appendChild(row);
     }
@@ -154,7 +182,7 @@ export class DiplomaticPanel {
       yes.textContent = 'Accept';
       yes.addEventListener('click', () => {
         sim.acceptOffer(o.id);
-        this.render();
+        this.render(true);
       });
       const no = document.createElement('button');
       no.textContent = 'Refuse';
@@ -162,7 +190,7 @@ export class DiplomaticPanel {
         const idx = sim.offers.findIndex((x) => x.id === o.id);
         if (idx >= 0) sim.offers.splice(idx, 1);
         rel(sim, o.from, me.id).opinion -= 2;
-        this.render();
+        this.render(true);
       });
       card.append(label, yes, no);
       this.offersEl.appendChild(card);
@@ -195,7 +223,7 @@ export class DiplomaticPanel {
       b.className = this.tab === tab ? 'on' : '';
       b.addEventListener('click', () => {
         this.tab = tab;
-        this.render();
+        this.render(true);
       });
       tabs.appendChild(b);
     }
@@ -209,7 +237,7 @@ export class DiplomaticPanel {
         p.textContent = line;
         log.appendChild(p);
       }
-      if (r.log.length === 0) log.textContent = 'Nothing between you yet.';
+      if (r.log.length === 0) log.textContent = 'No shared history yet — trade or tribute builds ties.';
       this.centerEl.appendChild(log);
 
       const cards = document.createElement('div');
@@ -224,28 +252,33 @@ export class DiplomaticPanel {
         b.append(s, e);
         b.addEventListener('click', () => {
           fn();
-          this.render();
+          this.render(true);
         });
         cards.appendChild(b);
       };
-      act('Non-aggression', 'likely above opinion −10', () => {
+      act('Non-aggression', 'Accepted if opinion > −10', () => {
         const res = propose(sim, me.id, t.id, 'nap');
         this.toast(res.reason);
         if (res.accepted) rel(sim, me.id, t.id).treaty = 'nap';
       });
-      act('Trade', 'likely above opinion +10', () => {
+      act('Trade', 'Accepted if opinion > +10', () => {
         const res = propose(sim, me.id, t.id, 'trade');
         this.toast(res.reason);
         if (res.accepted) rel(sim, me.id, t.id).treaty = 'trade';
       });
-      act('Alliance', 'likely above opinion +25', () => {
+      act('Alliance', 'Accepted if opinion > +25', () => {
         const res = propose(sim, me.id, t.id, 'alliance');
         this.toast(res.reason);
         if (res.accepted) rel(sim, me.id, t.id).treaty = 'alliance';
       });
+      const price = Math.round(10 + t.soldiers * 2);
+      const tlabel = document.createElement('div');
+      tlabel.className = 'diplo-slider-label';
+      tlabel.textContent = `Tribute offered: ${this.tribute} food — they charge ~${price}; paid tribute buys 2 min of peace.`;
+      this.centerEl.appendChild(tlabel);
       act(
         `Tribute ${this.tribute} food`,
-        `their price ~${Math.round(10 + t.soldiers * 2)}`,
+        `They charge ~${price} food`,
         () => {
           const res = propose(sim, me.id, t.id, 'tribute', this.tribute);
           this.toast(res.reason);
@@ -263,21 +296,21 @@ export class DiplomaticPanel {
         this.render();
       });
       this.centerEl.appendChild(slider);
-      act('Joint war', 'opinion +20 and a shared enemy', () => {
+      act('Joint war', 'Needs opinion > +20 and a shared enemy', () => {
         const res = propose(sim, me.id, t.id, 'joint');
         this.toast(res.reason);
       });
-      act('Hostage larvae', 'costs 5 brood; binds their trust', () => {
+      act('Hostage larvae', 'Costs 5 brood; raises their trust', () => {
         const res = propose(sim, me.id, t.id, 'hostage');
         this.toast(res.reason);
       });
       if (r.war) {
-        act('Offer peace', 'they accept when tired', () => {
+        act('Offer peace', 'They accept when tired or fond of you', () => {
           const res = propose(sim, me.id, t.id, 'peace');
           this.toast(res.reason);
         });
       } else {
-        act('Declare war', r.treaty !== 'none' ? 'BETRAYAL: debt + reputation' : 'starts the war', () => {
+        act('Declare war', r.treaty !== 'none' ? 'BETRAYAL: breaks the treaty, debt + reputation' : 'Starts the war', () => {
           sim.declareWar(me, t.id);
         });
       }
@@ -291,12 +324,13 @@ export class DiplomaticPanel {
         const s = document.createElement('strong');
         s.textContent = m.label;
         const e = document.createElement('em');
-        e.textContent = `${m.cost} · ${m.risk}${r.spyCooldown > 0 ? ` · cooldown ${Math.ceil(r.spyCooldown)}s` : ''}`;
+        const stats = missionStats(r, m.id);
+        e.textContent = `${m.cost} · ${Math.round(stats.success * 100)}% success · ${Math.round(stats.detect * 100)}% caught${r.spyCooldown > 0 ? ` · cooldown ${Math.ceil(r.spyCooldown)}s` : ''}`;
         b.append(s, e);
         b.addEventListener('click', () => {
           const res = espionage(sim, me.id, t.id, m.id);
           this.toast(res.reason);
-          this.render();
+          this.render(true);
         });
         cards.appendChild(b);
       }

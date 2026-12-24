@@ -30,6 +30,7 @@ export interface HudHooks {
   onScrap: (id: string) => void;
   onOpenHelp: () => void;
   onToggleMute: () => boolean;
+  onHome: () => void;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -58,6 +59,7 @@ export class Hud {
   private speedBtns: HTMLElement[] = [];
   private chipEls: HTMLElement[] = [];
   private selEl: HTMLElement;
+  private docLine: HTMLElement;
   private trainW: HTMLElement;
   private trainS: HTMLElement;
   private queueW: HTMLElement;
@@ -177,6 +179,7 @@ export class Hud {
       b.addEventListener('click', () => hooks.onDoctrine(d));
       this.docBtns[d] = b;
     }
+    this.docLine = el('div', 'doctrine-line', left);
     this.seat = el('canvas', 'seatmap', bottom) as HTMLCanvasElement;
     this.seat.width = 220;
     this.seat.height = 140;
@@ -234,10 +237,16 @@ export class Hud {
   private bindPointer(): void {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button === 2) this.rightStart = { x: e.clientX, y: e.clientY };
+      if (e.button === 2) {
+        this.rightStart = { x: e.clientX, y: e.clientY };
+        const rw = window as unknown as { rightDownCount?: number };
+        rw.rightDownCount = (rw.rightDownCount ?? 0) + 1;
+      }
     });
     window.addEventListener('pointerup', (e) => {
       if (e.button === 2 && this.rightStart !== null) {
+        const rw = window as unknown as { rightUpCount?: number };
+        rw.rightUpCount = (rw.rightUpCount ?? 0) + 1;
         const moved = Math.hypot(e.clientX - this.rightStart.x, e.clientY - this.rightStart.y);
         this.rightStart = null;
         if (moved < 6) {
@@ -318,6 +327,7 @@ export class Hud {
       else if (e.key === 'o' || e.key === 'O') this.hooks.onOpenDiplomacy(null);
       else if (e.key === 't' || e.key === 'T') this.hooks.onOpenTech();
       else if (e.key === 'u' || e.key === 'U') this.hooks.onOpenHelp();
+      else if (e.key === 'Home') this.hooks.onHome();
       else if (e.key >= '1' && e.key <= '4') {
         this.paused = false;
         this.hooks.onSpeed(SPEEDS[Number(e.key) - 1]!);
@@ -372,15 +382,27 @@ export class Hud {
     let w = 0;
     let s = 0;
     let carrying = 0;
+    const kinds = new Map<string, number>();
     for (const a of this.selected) {
       if (a.soldier) s++;
       else w++;
       if (a.carrying) carrying++;
+      if (a.home !== null) kinds.set(a.home.kind, (kinds.get(a.home.kind) ?? 0) + 1);
     }
+    const assigned = [...kinds.entries()].map(([k, n]) => `${n} on ${k}`).join(', ');
     this.selEl.textContent =
       sel > 0
-        ? `${sel} selected (${w} workers, ${s} soldiers, ${carrying} carrying)`
+        ? `${sel} selected (${w} workers, ${s} soldiers, ${carrying} carrying${assigned !== '' ? `, ${assigned}` : ''})`
         : 'Drag on the shelf to select ants.';
+
+    // Doctrine description line: what the current choice actually does.
+    const doc = c.doctrine;
+    this.docLine.textContent =
+      doc === 'grow'
+        ? 'Doctrine — Grow: queen lays 30% faster, fewest soldiers, lean stores (foragers stop at 30 food).'
+        : doc === 'war'
+          ? 'Doctrine — War: 40% of brood becomes soldiers, breeding slows.'
+          : 'Doctrine — Hoard: full larders — foragers stop at 70 food, modest army.';
 
     this.drawSeat(sim, c);
   }
